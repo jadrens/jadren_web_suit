@@ -307,7 +307,7 @@ export const en = {
     },
     cognitiveTraining: {
       title: "Cognitive Training",
-      cardDescription: "Working-memory and attention drills, including randomized digit-span recall and sequencing.",
+      cardDescription: "Working-memory, attention, and executive-control drills: Digit Span, Dual N-Back, Stroop, Schulte Grid, and Spatial Span.",
     },
     base64: {
       invalidBase64: "This is not valid Base64.",
