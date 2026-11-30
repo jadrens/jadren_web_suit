@@ -254,6 +254,21 @@ export const zh: TranslationKeys = {
     title: "工具列表",
     description: "实用在线工具",
     allTools: "所有工具",
+    searchTools: "搜索工具",
+    searchPlaceholder: "按名称或用途搜索…",
+    noToolsFound: "没有找到符合条件的工具，试试其他关键词或清除筛选。",
+    resultCount: (count: number) => `${count} 个工具`,
+    clearFilters: "清除筛选",
+    requiresLogin: "需要登录",
+    requiresLlm: "需要配置 AI 模型",
+    categories: {
+      all: "全部",
+      learning: "学习",
+      developer: "开发",
+      network: "网络",
+      documents: "文档",
+      account: "账户工具",
+    },
     dictionary: {
       title: "英汉／汉英词典",
       description: "通过英文词语或中文释义查询英语词条，查看音标与双语例句。",
@@ -291,6 +306,10 @@ export const zh: TranslationKeys = {
       sentencePractice: { title: "单词造句练习", cardDescription: "按不同词义进行自适应 AI 造句训练。" },
       aiCenter: { title: "AI 中心", cardDescription: "与 AI 词汇助手对话并添加新的造句练习单词。" },
       vocabularyDrill: { title: "词汇练习", cardDescription: "选择词汇数据库，练习音标、拼写和词义。" },
+    },
+    cognitiveTraining: {
+      title: "认知训练",
+      cardDescription: "工作记忆与注意力训练，包含数字随机正序、倒序、排序等广度重排练习。",
     },
     base64: {
       invalidBase64: "不是有效的 Base64。",

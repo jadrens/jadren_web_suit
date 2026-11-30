@@ -9,6 +9,8 @@ const STATIC_PATHS = [
   "/docs",
   "/tools",
   "/tools/base64",
+  "/tools/cognitive-training",
+  "/tools/cognitive-training/digit-span",
   "/tools/colour-picker",
   "/tools/dns",
   "/tools/dns-leak",

@@ -252,6 +252,21 @@ export const en = {
     title: "Tools",
     description: "Useful online tools",
     allTools: "All Tools",
+    searchTools: "Search tools",
+    searchPlaceholder: "Search by tool name or what it does…",
+    noToolsFound: "No tools match your search. Try another keyword or clear the filters.",
+    resultCount: (count: number) => `${count} ${count === 1 ? "tool" : "tools"}`,
+    clearFilters: "Clear filters",
+    requiresLogin: "Sign-in required",
+    requiresLlm: "Requires an AI model",
+    categories: {
+      all: "All",
+      learning: "Learning",
+      developer: "Developer",
+      network: "Network",
+      documents: "Documents",
+      account: "Account tools",
+    },
     dictionary: {
       title: "English–Chinese Dictionary",
       description: "Look up English entries by English words or Chinese meanings, with pronunciations and examples.",
@@ -289,6 +304,10 @@ export const en = {
       sentencePractice: { title: "Vocabulary Sentence Practice", cardDescription: "Practice individual word meanings with adaptive AI-generated sentence exercises." },
       aiCenter: { title: "AI Center", cardDescription: "Chat with an AI vocabulary curator and add new practice words." },
       vocabularyDrill: { title: "Vocabulary Practice", cardDescription: "Choose a vocabulary database and practice pronunciation, spelling, and meaning." },
+    },
+    cognitiveTraining: {
+      title: "Cognitive Training",
+      cardDescription: "Working-memory and attention drills, including randomized digit-span recall and sequencing.",
     },
     base64: {
       invalidBase64: "This is not valid Base64.",
