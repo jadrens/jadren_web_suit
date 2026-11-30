@@ -309,7 +309,7 @@ export const zh: TranslationKeys = {
     },
     cognitiveTraining: {
       title: "认知训练",
-      cardDescription: "工作记忆与注意力训练，包含数字随机正序、倒序、排序等广度重排练习。",
+      cardDescription: "工作记忆、注意力与执行控制训练：数字广度与重排、N-Back、Stroop 抑制、舒尔特方格与空间记忆。",
     },
     base64: {
       invalidBase64: "不是有效的 Base64。",
