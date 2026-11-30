@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Typography, Card, CardActionArea } from "@mui/material";
+import { Box, Typography, Card, CardActionArea, TextField, Chip, Button, InputAdornment } from "@mui/material";
 import Footer from "@components/ui/layout/Footer";
 import Link from "next/link";
 import { useI18n } from "@lib/i18n/app";
@@ -16,10 +16,17 @@ import LinkRoundedIcon from "@mui/icons-material/LinkRounded";
 import NotificationsActiveRoundedIcon from "@mui/icons-material/NotificationsActiveRounded";
 import LoginRoundedIcon from "@mui/icons-material/LoginRounded";
 import SchoolRoundedIcon from "@mui/icons-material/SchoolRounded";
+import PsychologyRoundedIcon from "@mui/icons-material/PsychologyRounded";
 import SmartToyRoundedIcon from "@mui/icons-material/SmartToyRounded";
 import FunctionsRoundedIcon from "@mui/icons-material/FunctionsRounded";
 import TranslateRoundedIcon from "@mui/icons-material/TranslateRounded";
 import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
+import SearchIcon from "@mui/icons-material/Search";
+import ClearIcon from "@mui/icons-material/Clear";
+import { useState } from "react";
+
+type ToolCategory = "learning" | "developer" | "network" | "documents" | "account";
+type CategoryFilter = "all" | ToolCategory;
 
 interface ToolItem {
   key: string;
@@ -29,12 +36,15 @@ interface ToolItem {
   icon: React.ReactNode;
   requiresLogin?: boolean;
   requiresLlm?: boolean;
+  category: ToolCategory;
 }
 
 export default function ToolsClient() {
   const { t } = useI18n();
   const theme = useTheme();
   useDocumentTitle(t.tools.title);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<CategoryFilter>("all");
 
   const tools: ToolItem[] = [
     {
@@ -44,6 +54,23 @@ export default function ToolsClient() {
       href: "/tools/english-learner",
       icon: <SchoolRoundedIcon sx={{ fontSize: 32 }} />,
       requiresLlm: true,
+      category: "learning",
+    },
+    {
+      key: "cognitiveTraining",
+      title: t.tools.cognitiveTraining.title,
+      description: t.tools.cognitiveTraining.cardDescription,
+      href: "/tools/cognitive-training",
+      icon: <PsychologyRoundedIcon sx={{ fontSize: 32 }} />,
+      category: "learning",
+    },
+    {
+      key: "dictionary",
+      title: t.tools.dictionary.title,
+      description: t.tools.dictionary.cardDescription,
+      href: "/tools/english-learner/dictionary",
+      icon: <TranslateRoundedIcon sx={{ fontSize: 32 }} />,
+      category: "learning",
     },
     {
       key: "reminder",
@@ -52,6 +79,7 @@ export default function ToolsClient() {
       href: "/tools/reminder",
       icon: <NotificationsActiveRoundedIcon sx={{ fontSize: 32 }} />,
       requiresLogin: true,
+      category: "account",
     },
     {
       key: "quickLink",
@@ -60,6 +88,7 @@ export default function ToolsClient() {
       href: "/tools/quick-link",
       icon: <LinkRoundedIcon sx={{ fontSize: 32 }} />,
       requiresLogin: true,
+      category: "account",
     },
     {
       key: "latex",
@@ -67,6 +96,7 @@ export default function ToolsClient() {
       description: t.tools.latex.description,
       href: "/tools/latex",
       icon: <FunctionsRoundedIcon sx={{ fontSize: 32 }} />,
+      category: "developer",
     },
     {
       key: "hanzi",
@@ -74,6 +104,7 @@ export default function ToolsClient() {
       description: t.tools.hanzi.cardDescription,
       href: "/tools/hanzi",
       icon: <TranslateRoundedIcon sx={{ fontSize: 32 }} />,
+      category: "learning",
     },
     {
       key: "pdfImposition",
@@ -81,6 +112,7 @@ export default function ToolsClient() {
       description: t.tools.pdfImposition.cardDescription,
       href: "/tools/pdf-imposition",
       icon: <PictureAsPdfIcon sx={{ fontSize: 32 }} />,
+      category: "documents",
     },
     {
       key: "colourPicker",
@@ -88,6 +120,7 @@ export default function ToolsClient() {
       description: t.tools.colourPicker.description,
       href: "/tools/colour-picker",
       icon: <ColorLensIcon sx={{ fontSize: 32 }} />,
+      category: "developer",
     },
     {
       key: "base64",
@@ -95,6 +128,7 @@ export default function ToolsClient() {
       description: t.tools.base64.description,
       href: "/tools/base64",
       icon: <LockIcon sx={{ fontSize: 32 }} />,
+      category: "developer",
     },
     {
       key: "dns",
@@ -102,6 +136,7 @@ export default function ToolsClient() {
       description: t.tools.dns.description,
       href: "/tools/dns",
       icon: <DnsIcon sx={{ fontSize: 32 }} />,
+      category: "network",
     },
     {
       key: "ip",
@@ -109,6 +144,7 @@ export default function ToolsClient() {
       description: t.tools.ip.description,
       href: "/tools/ip",
       icon: <LanguageIcon sx={{ fontSize: 32 }} />,
+      category: "network",
     },
     {
       key: "qrcode",
@@ -116,6 +152,7 @@ export default function ToolsClient() {
       description: t.tools.qrcode.description,
       href: "/tools/qrcode",
       icon: <QrCode2Icon sx={{ fontSize: 32 }} />,
+      category: "developer",
     },
     {
       key: "dnsLeak",
@@ -123,8 +160,25 @@ export default function ToolsClient() {
       description: t.tools.dnsLeak.description,
       href: "/tools/dns-leak",
       icon: <ShieldIcon sx={{ fontSize: 32 }} />,
+      category: "network",
     },
   ];
+
+  const categories: { id: CategoryFilter; label: string }[] = [
+    { id: "all", label: t.tools.categories.all },
+    { id: "learning", label: t.tools.categories.learning },
+    { id: "developer", label: t.tools.categories.developer },
+    { id: "network", label: t.tools.categories.network },
+    { id: "documents", label: t.tools.categories.documents },
+    { id: "account", label: t.tools.categories.account },
+  ];
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const visibleTools = tools.filter((tool) => {
+    const matchesCategory = category === "all" || tool.category === category;
+    const searchable = `${tool.title} ${tool.description} ${tool.key}`.toLocaleLowerCase();
+    return matchesCategory && (!normalizedQuery || searchable.includes(normalizedQuery));
+  });
+  const hasFilters = category !== "all" || query.length > 0;
 
   return (
     <div className="page-below-navbar flex flex-col">
@@ -139,7 +193,7 @@ export default function ToolsClient() {
           py: 8,
         }}
       >
-        <Box sx={{ width: "100%", maxWidth: 960 }}>
+        <Box sx={{ width: "100%", maxWidth: 1120 }}>
           <Typography
             variant="h4"
             sx={{
@@ -156,11 +210,55 @@ export default function ToolsClient() {
             sx={{
               textAlign: "center",
               color: "text.secondary",
-              mb: 6,
+              mb: 4,
             }}
           >
             {t.tools.description}
           </Typography>
+
+          <Box sx={{ mb: 3 }}>
+            <TextField
+              fullWidth
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t.tools.searchPlaceholder}
+              slotProps={{
+                htmlInput: { "aria-label": t.tools.searchTools },
+                input: {
+                  startAdornment: <InputAdornment position="start"><SearchIcon aria-hidden="true" /></InputAdornment>,
+                  endAdornment: query ? (
+                  <Button onClick={() => setQuery("")} aria-label={t.tools.clearFilters} size="small">
+                    <ClearIcon />
+                  </Button>
+                  ) : null,
+                },
+              }}
+              sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2 } }}
+            />
+          </Box>
+          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", mb: 2 }} role="group" aria-label={t.tools.allTools}>
+            {categories.map((item) => (
+              <Chip
+                key={item.id}
+                label={item.label}
+                clickable
+                color={category === item.id ? "primary" : "default"}
+                variant={category === item.id ? "filled" : "outlined"}
+                onClick={() => setCategory(item.id)}
+                aria-pressed={category === item.id}
+              />
+            ))}
+          </Box>
+          <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 2, minHeight: 28 }}>
+            <Typography variant="body2" color="text.secondary" aria-live="polite">
+              {t.tools.resultCount(visibleTools.length)}
+            </Typography>
+            {hasFilters && (
+              <Button size="small" onClick={() => { setQuery(""); setCategory("all"); }}>
+                {t.tools.clearFilters}
+              </Button>
+            )}
+          </Box>
 
           <Box
             sx={{
@@ -170,17 +268,17 @@ export default function ToolsClient() {
                 sm: "repeat(2, 1fr)",
                 md: "repeat(3, 1fr)",
               },
-              gap: 3,
+              gap: { xs: 1.5, sm: 2 },
             }}
           >
-            {tools.map((tool) => (
+            {visibleTools.map((tool) => (
               <Card
                 key={tool.key}
                 elevation={0}
                 sx={{
                   border: 1,
                   borderColor: "divider",
-                  borderRadius: 2,
+                  borderRadius: 3,
                   transition: "all 0.2s ease",
                   "&:hover": {
                     borderColor: "primary.main",
@@ -192,7 +290,7 @@ export default function ToolsClient() {
                 <CardActionArea
                   component={Link}
                   href={tool.href}
-                  sx={{ p: 3, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2, height: "100%", marginHorizontal: "auto"}}
+                  sx={{ p: { xs: 2, sm: 2.5 }, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2, height: "100%", textAlign: "left" }}
                 >
                   <Box
                     sx={{
@@ -216,7 +314,7 @@ export default function ToolsClient() {
                       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 0.75, color: "primary.main" }}>
                         <LoginRoundedIcon sx={{ fontSize: 16 }} />
                         <Typography variant="caption" sx={{ fontWeight: 700 }}>
-                          {t.tools.quickLink.requiresLogin}
+                          {t.tools.requiresLogin}
                         </Typography>
                       </Box>
                     )}
@@ -224,7 +322,7 @@ export default function ToolsClient() {
                       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 0.75, color: "secondary.main" }}>
                         <SmartToyRoundedIcon sx={{ fontSize: 16 }} />
                         <Typography variant="caption" sx={{ fontWeight: 700 }}>
-                          {t.tools.englishLearner.requiresLlm}
+                          {t.tools.requiresLlm}
                         </Typography>
                       </Box>
                     )}
@@ -236,6 +334,14 @@ export default function ToolsClient() {
               </Card>
             ))}
           </Box>
+          {visibleTools.length === 0 && (
+            <Box sx={{ textAlign: "center", py: 7, px: 2 }}>
+              <Typography color="text.secondary">{t.tools.noToolsFound}</Typography>
+              <Button sx={{ mt: 1 }} onClick={() => { setQuery(""); setCategory("all"); }}>
+                {t.tools.clearFilters}
+              </Button>
+            </Box>
+          )}
         </Box>
       </Box>
       <Footer />
