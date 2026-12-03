@@ -10,6 +10,7 @@ import LockIcon from "@mui/icons-material/Lock";
 import DnsIcon from "@mui/icons-material/Dns";
 import LanguageIcon from "@mui/icons-material/Language";
 import ShieldIcon from "@mui/icons-material/Shield";
+import SettingsInputAntennaRoundedIcon from "@mui/icons-material/SettingsInputAntennaRounded";
 import QrCode2Icon from "@mui/icons-material/QrCode2";
 import ColorLensIcon from "@mui/icons-material/ColorLens";
 import LinkRoundedIcon from "@mui/icons-material/LinkRounded";
@@ -160,6 +161,14 @@ export default function ToolsClient() {
       description: t.tools.dnsLeak.description,
       href: "/tools/dns-leak",
       icon: <ShieldIcon sx={{ fontSize: 32 }} />,
+      category: "network",
+    },
+    {
+      key: "stunDetect",
+      title: t.tools.stunDetect.title,
+      description: t.tools.stunDetect.description,
+      href: "/tools/stun-detect",
+      icon: <SettingsInputAntennaRoundedIcon sx={{ fontSize: 32 }} />,
       category: "network",
     },
   ];

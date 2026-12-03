@@ -31,6 +31,7 @@ const STATIC_PATHS = [
   "/tools/qrcode",
   "/tools/quick-link",
   "/tools/reminder",
+  "/tools/stun-detect",
 ];
 
 interface SitemapEntry {
