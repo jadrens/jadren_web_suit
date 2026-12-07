@@ -1,9 +1,9 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
-import { Alert, Autocomplete, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, Stack, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
-import { Snackbar, toast as globalToast } from "@components/ui/feedback/toast";
+import { Alert, Autocomplete, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, LinearProgress, Stack, Switch, Tab, Tabs, TextField, Tooltip, Typography } from "@mui/material";
+import { toast as globalToast } from "@components/ui/feedback/toast";
 import BookmarkAddRoundedIcon from "@mui/icons-material/BookmarkAddRounded";
 import CloudDownloadRoundedIcon from "@mui/icons-material/CloudDownloadRounded";
 import CloudUploadRoundedIcon from "@mui/icons-material/CloudUploadRounded";
@@ -20,6 +20,7 @@ import MenuBookRoundedIcon from "@mui/icons-material/MenuBookRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import PauseCircleOutlineRoundedIcon from "@mui/icons-material/PauseCircleOutlineRounded";
 import VolumeUpRoundedIcon from "@mui/icons-material/VolumeUpRounded";
+import RecordVoiceOverRoundedIcon from "@mui/icons-material/RecordVoiceOverRounded";
 import CreateNewFolderRoundedIcon from "@mui/icons-material/CreateNewFolderRounded";
 import DeleteForeverRoundedIcon from "@mui/icons-material/DeleteForeverRounded";
 import Footer from "@components/ui/layout/Footer";
@@ -31,7 +32,7 @@ import { vocabularyPracticeTranslations } from "@lib/i18n/vocabulary-practice";
 import { useSiteUrl } from "@lib/site-url";
 import { getLlmModels, getLlmProfiles, LlmClient, type LlmModelProfile, type LlmProfile } from "@lib/llm";
 import { useAuth } from "@lib/client-api/use-auth";
-import { ApiError, dictionaryApi, toolsApi, vocabularyDrillApi, type DrillMeaning, type VocabularyCollection } from "@lib/client-api";
+import { ApiError, authSession, dictionaryApi, toolsApi, vocabularyDrillApi, type DrillMeaning, type VocabularyCollection } from "@lib/client-api";
 import { dictionaryQuizSenses } from "@lib/vocabulary-practice/word-quiz";
 import { DictionaryLookup } from "../dictionary/DictionaryClient";
 
@@ -41,9 +42,11 @@ interface Grade { isCorrect: boolean; feedback: string }
 interface LocalProgress { orderGeneratedAt?: string; order: number[]; index: number }
 
 const PROGRESS_PREFIX = "vocabulary-practice-progress-v2:";
+const AUTO_SAVE_PROGRESS_PREFIX = "vocabulary-practice-auto-save-progress:";
 const AUTO_SPEAK_KEY = "vocabulary-practice-auto-speak";
 const FIRST_LETTER_HINT_KEY = "vocabulary-practice-first-letter-hint";
 const PAUSE_AFTER_CORRECT_KEY = "vocabulary-practice-pause-after-correct";
+const SPEAK_AFTER_CORRECT_KEY = "vocabulary-practice-speak-after-correct";
 const STAT_DELTAS_PREFIX = "vocabulary-practice-stat-deltas-v1:";
 const DEFAULT_BUCKET_SIZE = 20;
 const DEFAULT_REFILL_THRESHOLD = 6;
@@ -108,6 +111,10 @@ function PauseAfterCorrectButton({ copy, active, onClick }: { copy: typeof vocab
   return <Tooltip title={copy.pauseAfterCorrectDescription}><IconButton size="small" aria-label={copy.pauseAfterCorrect} aria-pressed={active} onClick={onClick} sx={{ width: 36, height: 36, borderRadius: 1.5, color: active ? "primary.contrastText" : "text.secondary", bgcolor: active ? "primary.main" : "transparent", "&:hover": { bgcolor: active ? "primary.dark" : "action.hover" } }}><PauseCircleOutlineRoundedIcon fontSize="small" /></IconButton></Tooltip>;
 }
 
+function SpeakAfterCorrectButton({ copy, active, onClick }: { copy: typeof vocabularyPracticeTranslations.en; active: boolean; onClick: () => void }) {
+  return <Tooltip title={copy.speakAfterCorrectDescription}><IconButton size="small" aria-label={copy.speakAfterCorrect} aria-pressed={active} onClick={onClick} sx={{ width: 36, height: 36, borderRadius: 1.5, color: active ? "primary.contrastText" : "text.secondary", bgcolor: active ? "primary.main" : "transparent", "&:hover": { bgcolor: active ? "primary.dark" : "action.hover" } }}><RecordVoiceOverRoundedIcon fontSize="small" /></IconButton></Tooltip>;
+}
+
 function AutoSpeakButton({ copy, active, onClick }: { copy: typeof vocabularyPracticeTranslations.en; active: boolean; onClick: () => void }) {
   return <Tooltip title={copy.autoSpeakDescription}><IconButton size="small" aria-label={copy.autoSpeakLabel} aria-pressed={active} onClick={onClick} sx={{ width: 36, height: 36, borderRadius: 1.5, color: active ? "primary.contrastText" : "text.secondary", bgcolor: active ? "primary.main" : "transparent", "&:hover": { bgcolor: active ? "primary.dark" : "action.hover" } }}><VolumeUpRoundedIcon fontSize="small" /></IconButton></Tooltip>;
 }
@@ -152,11 +159,14 @@ function concurrentOrderedMap<T, R>(items: T[], limit: number, worker: (item: T)
 export default function VocabularyPracticeClient() {
   const { locale } = useI18n(); const copy = vocabularyPracticeTranslations[locale]; const settingsUrl = useSiteUrl("main", "/settings"); const { status, user } = useAuth(); useDocumentTitle(copy.title);
   const [dataset, setDataset] = useState("ncee"); const [mode, setMode] = useState<Mode>("phonetic"); const [hashReady, setHashReady] = useState(false); const [exercise, setExercise] = useState<Exercise | null>(null); const [answer, setAnswer] = useState("");
-  const [meaningAnswers, setMeaningAnswers] = useState<string[]>([]); const [collections, setCollections] = useState<VocabularyCollection[]>([]); const [favoriteOpen, setFavoriteOpen] = useState(false); const [collectionId, setCollectionId] = useState(""); const [toast, setToast] = useState("");
+  const [meaningAnswers, setMeaningAnswers] = useState<string[]>([]); const [collections, setCollections] = useState<VocabularyCollection[]>([]); const [favoriteOpen, setFavoriteOpen] = useState(false); const [collectionId, setCollectionId] = useState("");
   const [customWordOpen, setCustomWordOpen] = useState(false); const [collectionDialogOpen, setCollectionDialogOpen] = useState(false);
   const [resumeFavoriteAfterCollectionCreate, setResumeFavoriteAfterCollectionCreate] = useState(false);
   const [collectionDeleteOpen, setCollectionDeleteOpen] = useState(false); const [deletingCollection, setDeletingCollection] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false); const [syncBusy, setSyncBusy] = useState(false); const [syncError, setSyncError] = useState("");
+  const [autoSaveAccount, setAutoSaveAccount] = useState<string | null>(null);
+  const progressUploadsRef = useRef(new Map<string, Promise<void>>());
+  const autoSaveFailedRef = useRef(false);
   const [searchWord, setSearchWord] = useState("");
   const [searchOpen, setSearchOpen] = useState(false); const [searchBusy, setSearchBusy] = useState(false); const [searchResults, setSearchResults] = useState<Exercise[]>([]);
   const [dictionaryOpen, setDictionaryOpen] = useState(false);
@@ -170,7 +180,7 @@ export default function VocabularyPracticeClient() {
   const [deleting, setDeleting] = useState(false); const [transferring, setTransferring] = useState(false);
   const [grade, setGrade] = useState<Grade | null>(null); const [loading, setLoading] = useState(false); const [error, setError] = useState(""); const [autoSpeak, setAutoSpeak] = useState(true);
   const [firstLetterHint, setFirstLetterHint] = useState(false);
-  const [pauseAfterCorrect, setPauseAfterCorrect] = useState(false); const [answerCorrect, setAnswerCorrect] = useState(false);
+  const [pauseAfterCorrect, setPauseAfterCorrect] = useState(false); const [speakAfterCorrect, setSpeakAfterCorrect] = useState(false); const [answerCorrect, setAnswerCorrect] = useState(false);
   const [phoneticTabGlyph, setPhoneticTabGlyph] = useState("ə");
   const [phoneticRevealed, setPhoneticRevealed] = useState(false);
   const [wrongFlash, setWrongFlash] = useState(false); const [forgotten, setForgotten] = useState(false);
@@ -180,12 +190,29 @@ export default function VocabularyPracticeClient() {
   const answerInputRef = useRef<HTMLInputElement>(null);
   const [models, setModels] = useState<LlmModelProfile[]>([]); const [providers, setProviders] = useState<LlmProfile[]>([]); const [modelId, setModelId] = useState("");
   const selected = models.find((item) => item.id === modelId); const provider = providers.find((item) => item.id === selected?.providerId);
+  const firstLetterHintRef = useRef(firstLetterHint);
+  const selectedRef = useRef(selected);
+  const providerRef = useRef(provider);
+  const statusRef = useRef(status);
+  const copyLoadFailedRef = useRef(copy.loadFailed);
+  const copyAutoSaveFailedRef = useRef(copy.autoSaveFailed);
+  const anyDialogOpen = dictionaryOpen || searchOpen || syncOpen || favoriteOpen || customWordOpen || collectionDialogOpen || collectionDeleteOpen;
   const datasets = [...builtInDatasets, ...collections.map(item => ({ id: `collection:${item.collectionId}`, name: `★ ${item.name} (${item.items.length})` }))];
   const selectedCollection = dataset.startsWith("collection:") ? collections.find(item => item.collectionId === dataset.slice(11)) : undefined;
   const bucketCapacity = mode === "word" ? WORD_BUCKET_SIZE : DEFAULT_BUCKET_SIZE; const refillThreshold = mode === "word" ? WORD_REFILL_THRESHOLD : DEFAULT_REFILL_THRESHOLD;
   const choosePhoneticTabGlyph = () => setPhoneticTabGlyph(phoneticTabGlyphs[Math.floor(Math.random() * phoneticTabGlyphs.length)]);
 
-  useEffect(() => { const timer = window.setTimeout(() => { const available = getLlmModels().filter((item) => item.id && item.providerId && item.modelId.trim()); setModels(available); setProviders(getLlmProfiles()); setModelId(available[0]?.id || ""); }, 0); return () => window.clearTimeout(timer); }, []);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const loadedProviders = getLlmProfiles();
+      const providerIds = new Set(loadedProviders.map((item) => item.id));
+      const available = getLlmModels().filter((item) => item.id && item.providerId && providerIds.has(item.providerId) && item.modelId.trim());
+      setModels(available);
+      setProviders(loadedProviders);
+      setModelId(available[0]?.id || "");
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
   useEffect(() => {
     const applyHash = () => {
       const hashMode = modeFromHash(window.location.hash);
@@ -202,13 +229,66 @@ export default function VocabularyPracticeClient() {
       const savedAutoSpeak = localStorage.getItem(AUTO_SPEAK_KEY);
       const savedFirstLetterHint = localStorage.getItem(FIRST_LETTER_HINT_KEY);
       const savedPauseAfterCorrect = localStorage.getItem(PAUSE_AFTER_CORRECT_KEY);
+      const savedSpeakAfterCorrect = localStorage.getItem(SPEAK_AFTER_CORRECT_KEY);
       if (savedAutoSpeak !== null) setAutoSpeak(savedAutoSpeak === "true");
-      if (savedFirstLetterHint !== null) setFirstLetterHint(savedFirstLetterHint === "true");
+      if (savedFirstLetterHint !== null) {
+        const checked = savedFirstLetterHint === "true";
+        firstLetterHintRef.current = checked;
+        setFirstLetterHint(checked);
+      }
       if (savedPauseAfterCorrect !== null) setPauseAfterCorrect(savedPauseAfterCorrect === "true");
+      if (savedSpeakAfterCorrect !== null) setSpeakAfterCorrect(savedSpeakAfterCorrect === "true");
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
   useEffect(() => { collectionsRef.current = collections; }, [collections]);
+  useEffect(() => { firstLetterHintRef.current = firstLetterHint; }, [firstLetterHint]);
+  useEffect(() => { selectedRef.current = selected; }, [selected]);
+  useEffect(() => { providerRef.current = provider; }, [provider]);
+  useEffect(() => { statusRef.current = status; }, [status]);
+  useEffect(() => { copyLoadFailedRef.current = copy.loadFailed; }, [copy.loadFailed]);
+  useEffect(() => { copyAutoSaveFailedRef.current = copy.autoSaveFailed; }, [copy.autoSaveFailed]);
+  useEffect(() => {
+    const account = user?.userId;
+    if (!account) return;
+    const key = AUTO_SAVE_PROGRESS_PREFIX + account;
+    const readPreference = () => setAutoSaveAccount(localStorage.getItem(key) === "true" ? account : null);
+    const timer = window.setTimeout(readPreference, 0);
+    window.addEventListener("storage", readPreference);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("storage", readPreference);
+    };
+  }, [user?.userId]);
+
+  const queueProgressUpload = useCallback((account: string, dataset: string, mode: Mode, progress: LocalProgress, automatic = false) => {
+    const key = `${account}:${dataset}:${mode}`;
+    const uploads = progressUploadsRef.current;
+    const snapshot = { ...progress, order: [...progress.order], dataset, mode };
+    const previousUpload = uploads.get(key) ?? Promise.resolve();
+    const upload: Promise<void> = previousUpload.catch(() => undefined).then(async () => {
+      if (authSession.getSnapshot().user?.userId !== account) throw new Error("Account changed");
+      if (automatic && (uploads.get(key) !== upload || localStorage.getItem(AUTO_SAVE_PROGRESS_PREFIX + account) !== "true")) return;
+      const { saved } = await vocabularyDrillApi.saveProgress(snapshot);
+      if (!saved) throw new Error("Progress was not saved");
+      autoSaveFailedRef.current = false;
+    }).finally(() => {
+      if (uploads.get(key) === upload) uploads.delete(key);
+    });
+    uploads.set(key, upload);
+    return upload;
+  }, []);
+
+  const persistProgress = useCallback((dataset: string, mode: Mode, progress: LocalProgress, changed = true) => {
+    localStorage.setItem(`${PROGRESS_PREFIX}${dataset}:${mode}`, JSON.stringify(progress));
+    const { user } = authSession.getSnapshot();
+    if (!changed || user?.status !== 1 || !user.userId || localStorage.getItem(AUTO_SAVE_PROGRESS_PREFIX + user.userId) !== "true") return;
+    void queueProgressUpload(user.userId, dataset, mode, progress, true).catch(() => {
+      if (autoSaveFailedRef.current || authSession.getSnapshot().user?.userId !== user.userId) return;
+      autoSaveFailedRef.current = true;
+      globalToast.error(copyAutoSaveFailedRef.current);
+    });
+  }, [queueProgressUpload]);
   const speak = useCallback((word: string, notifyOnFailure = false) => {
     const requestId = ++speechRequestRef.current;
     speechCancelRef.current?.();
@@ -341,6 +421,7 @@ export default function VocabularyPracticeClient() {
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   }, []);
   const flushStats = useCallback(async () => {
+    const { status, user } = authSession.getSnapshot();
     if (status !== "authenticated" || user?.status !== 1 || !user.userId) return;
     if (statsFlushRef.current) return statsFlushRef.current;
     const task = (async () => {
@@ -357,17 +438,66 @@ export default function VocabularyPracticeClient() {
     })();
     statsFlushRef.current = task;
     try { await task; } finally { if (statsFlushRef.current === task) statsFlushRef.current = null; }
-  }, [status, user?.status, user?.userId]);
-  useEffect(() => { if (status !== "authenticated" || user?.status !== 1) return; const timer = window.setTimeout(() => { void (async () => { try { await flushStats(); const data = await vocabularyDrillApi.userData(); const normalized = data.collections.map(collection => ({ ...collection, items: collection.items.map(item => ({ ...item, sourceWordId: Number(item.sourceWordId), meanings: normalizeMeanings(item.meanings) })) })); collectionsRef.current = normalized; setCollections(normalized); setCollectionId(normalized[0]?.collectionId || ""); } catch { /* retry when the next practice sequence is loaded */ } })(); }, 0); return () => window.clearTimeout(timer); }, [flushStats, status, user?.status, user?.userId]);
-  const fetchWords = useCallback(async (targetDataset: string, targetMode: Mode, ids: number[]) => { if (!ids.length) return []; if (targetDataset.startsWith("collection:")) { const collection = collectionsRef.current.find(item => targetDataset === `collection:${item.collectionId}`); if (!collection) throw new Error("collection_not_found"); const byId = new Map(collection.items.map(item => [Number(item.sourceWordId), item])); return ids.flatMap(rawId => { const id = Number(rawId); const item = byId.get(id); if (!item) return []; return [{ id, english: item.word, phonetic: item.phonetic, phonetics: item.phonetics, chinese: item.meanings.map(m => m.text).join("；"), hintIndexes: randomHintIndexes(item.word, firstLetterHint), duplicateCount: 1, meanings: item.meanings, sourceDataset: item.dataset }]; }); } const words = await vocabularyDrillApi.words(targetDataset, targetMode, ids) as Exercise[]; const prepared = targetMode === "word" ? words.map(word => ({ ...word, quizDataset: targetDataset })) : words; return firstLetterHint ? prepared.map(word => ({ ...word, hintIndexes: randomHintIndexes(word.english, true) })) : prepared; }, [firstLetterHint]);
+  }, []);
+  const verifiedAccountId = user?.status === 1 ? user.userId : undefined;
+  useEffect(() => {
+    if (!verifiedAccountId) return;
+    let cancelled = false;
+    const isCurrent = () => !cancelled && authSession.getSnapshot().user?.userId === verifiedAccountId;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          await flushStats().catch(() => undefined);
+          if (!isCurrent()) return;
+          const data = await vocabularyDrillApi.userData();
+          if (!isCurrent()) return;
+          const normalized = data.collections.map(collection => ({
+            ...collection,
+            items: collection.items.map(item => ({
+              ...item, sourceWordId: Number(item.sourceWordId), meanings: normalizeMeanings(item.meanings),
+            })),
+          }));
+          collectionsRef.current = normalized;
+          setCollections(normalized);
+          setCollectionId(current => normalized.some(collection => collection.collectionId === current)
+            ? current : normalized[0]?.collectionId || "");
+        } catch { /* retry when the next practice sequence is loaded */ }
+      })();
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [flushStats, verifiedAccountId]);
+  const fetchWords = useCallback(async (targetDataset: string, targetMode: Mode, ids: number[]) => {
+    if (!ids.length) return [];
+    const useFirstLetterHint = firstLetterHintRef.current;
+    if (targetDataset.startsWith("collection:")) {
+      const collection = collectionsRef.current.find(item => targetDataset === `collection:${item.collectionId}`);
+      if (!collection) throw new Error("collection_not_found");
+      const byId = new Map(collection.items.map(item => [Number(item.sourceWordId), item]));
+      return ids.flatMap(rawId => {
+        const id = Number(rawId);
+        const item = byId.get(id);
+        if (!item) return [];
+        return [{ id, english: item.word, phonetic: item.phonetic, phonetics: item.phonetics, chinese: item.meanings.map(m => m.text).join("；"), hintIndexes: randomHintIndexes(item.word, useFirstLetterHint), duplicateCount: 1, meanings: item.meanings, sourceDataset: item.dataset }];
+      });
+    }
+    const words = await vocabularyDrillApi.words(targetDataset, targetMode, ids) as Exercise[];
+    const prepared = targetMode === "word" ? words.map(word => ({ ...word, quizDataset: targetDataset })) : words;
+    return useFirstLetterHint ? prepared.map(word => ({ ...word, hintIndexes: randomHintIndexes(word.english, true) })) : prepared;
+  }, []);
   const enrichWord = useCallback(async (word: Exercise) => {
     const fallback = word.meanings?.length ? word.meanings : [{ text: word.chinese, partOfSpeech: "other" as const }];
     if (!word.quizDataset) return { ...word, exerciseKind: "meanings" as const, meanings: fallback.slice(0, 4) };
-    if (status === "uninitialized" || status === "authenticating" || status === "refreshing") return { ...word, exerciseKind: "meanings" as const, meanings: fallback.slice(0, 4) };
+    const currentStatus = statusRef.current;
+    if (currentStatus === "uninitialized" || currentStatus === "authenticating" || currentStatus === "refreshing") return { ...word, exerciseKind: "meanings" as const, meanings: fallback.slice(0, 4) };
     try {
       const cached = await vocabularyDrillApi.wordQuiz(word.quizDataset, word.id);
       if (cached.quiz) return { ...word, exerciseKind: cached.quiz.exerciseKind, meanings: cached.quiz.meanings.slice(0, 4), meaningHints: cached.quiz.hints.slice(0, 4) };
-      if (!cached.canGenerate || !selected || !provider) return { ...word, exerciseKind: "meanings" as const, meanings: fallback.slice(0, 4) };
+      const currentSelected = selectedRef.current;
+      const currentProvider = providerRef.current;
+      if (!cached.canGenerate || !currentSelected || !currentProvider) return { ...word, exerciseKind: "meanings" as const, meanings: fallback.slice(0, 4) };
 
       const dictionary = await dictionaryApi.lookup(word.english).catch(() => null) as { entry: Parameters<typeof dictionaryQuizSenses>[0] } | null;
       if (!dictionary) return { ...word, exerciseKind: "meanings" as const, meanings: fallback.slice(0, 4) };
@@ -375,7 +505,7 @@ export default function VocabularyPracticeClient() {
       if (!senses.length) return { ...word, exerciseKind: "meanings" as const, meanings: fallback.slice(0, 4) };
 
       let exerciseKind: "meanings" | "dictionary" = "meanings"; let selectedSenseKeys: string[] = []; let completed = false;
-      const client = new LlmClient({ profile: provider, model: selected.modelId, maxToolRounds: 2 });
+      const client = new LlmClient({ profile: currentProvider, model: currentSelected.modelId, maxToolRounds: 2 });
       for await (const event of client.stream({
         messages: [{ role: "user", content: JSON.stringify({ word: word.english, senses }) }],
         systemPrompt: "你负责配置英语词义默写练习。若单词主要是基础功能词、语法词，或脱离上下文难以用少数中文大义项合理默写（例如 and、am、over），选择 dictionary，让学习者直接阅读词典。其他词选择 meanings，并从给定列表挑选 1 到 4 个现代、通用、彼此有实质区别的大义项；优先覆盖不同常用词性，排除罕见、古旧、方言、极专业和仅限固定短语的义项。不得改写或新增释义。必须调用 configure_word_exercise。",
@@ -383,10 +513,10 @@ export default function VocabularyPracticeClient() {
         tools: [{ name: "configure_word_exercise", description: "选择词义默写或直接阅读词典，并配置最多四个大义项", parameters: { type: "object", properties: { kind: { type: "string", enum: ["meanings", "dictionary"] }, senseKeys: { type: "array", maxItems: Math.min(4, senses.length), uniqueItems: true, items: { type: "string", enum: senses.map(sense => sense.key) } } }, required: ["kind", "senseKeys"], additionalProperties: false }, execute: args => { const kind = args.kind === "dictionary" ? "dictionary" : "meanings"; const keys = Array.isArray(args.senseKeys) ? args.senseKeys.map(String) : []; const valid = kind === "dictionary" ? keys.length === 0 : keys.length >= 1 && keys.length <= 4; if (valid) { exerciseKind = kind; selectedSenseKeys = keys; completed = true; } return { accepted: valid }; } }],
       })) { if (event.type === "done") { const usage = event.response.usage; setTokenUsage(value => value + (usage?.totalTokens ?? (usage?.inputTokens || 0) + (usage?.outputTokens || 0))); break; } }
       if (!completed) return { ...word, exerciseKind: "meanings" as const, meanings: fallback.slice(0, 4) };
-      const saved = await vocabularyDrillApi.cacheWordQuiz({ dataset: word.quizDataset, sourceWordId: word.id, word: word.english, exerciseKind, senseKeys: selectedSenseKeys, generatorModel: selected.modelId });
+      const saved = await vocabularyDrillApi.cacheWordQuiz({ dataset: word.quizDataset, sourceWordId: word.id, word: word.english, exerciseKind, senseKeys: selectedSenseKeys, generatorModel: currentSelected.modelId });
       return { ...word, exerciseKind: saved.quiz?.exerciseKind || exerciseKind, meanings: saved.quiz?.meanings.slice(0, 4) || [], meaningHints: saved.quiz?.hints.slice(0, 4) };
     } catch { return { ...word, exerciseKind: "meanings" as const, meanings: fallback.slice(0, 4) }; }
-  }, [provider, selected, status]);
+  }, []);
   const loadMode = useCallback(async (targetDataset: string, targetMode: Mode, reset = false, forceReorder = reset) => { const sequence = ++loadSequenceRef.current; loadingRef.current = true; pendingBucketRef.current = null; refillInFlightRef.current = false; setLoading(true); setExercise(null); setPosition(0); setTotal(0); setBucketRemaining(0); setError(""); setGrade(null); setPhoneticRevealed(false); setForgotten(false); setWrongFlash(false); setAnswerCorrect(false); setAnswer(""); setMeaningAnswers([]); try {
     await flushStats();
     if (sequence !== loadSequenceRef.current) return;
@@ -410,51 +540,192 @@ export default function VocabularyPracticeClient() {
       ? { order: targetDataset.startsWith("collection:") ? ids : isCatalogOrder(savedProgress.order, ids) ? [...ids.slice(0, savedIndex), ...shuffled(ids.slice(savedIndex))] : savedProgress.order, index: savedIndex }
       : { order: targetDataset.startsWith("collection:") ? ids : shuffled(ids), index: 0 };
     progress.orderGeneratedAt = orderGeneratedAt;
-    localStorage.setItem(key, JSON.stringify(progress));
+    persistProgress(targetDataset, targetMode, progress, reset);
     progressRef.current = progress; setPosition(progress.index + 1); setTotal(progress.order.length); const initialSize = targetMode === "word" ? WORD_INITIAL_BUCKET_SIZE : DEFAULT_BUCKET_SIZE; const fetched = await fetchWords(targetDataset, targetMode, progress.order.slice(progress.index, progress.index + initialSize)); if (!fetched.length) throw new Error("words_not_found"); if (sequence !== loadSequenceRef.current) return;
     if (targetMode === "word") { let shown = false; const queue = concurrentOrderedMap(fetched, WORD_WORKERS, enrichWord, ready => { if (sequence !== loadSequenceRef.current) return; bucketRef.current = ready; setBucketRemaining(ready.length); if (!shown) { shown = true; setExercise(ready[0]); setMeaningAnswers([""]); setLoading(false); loadingRef.current = false; } }); pendingBucketRef.current = queue.done; await queue.first; void queue.done.then(words => { if (sequence === loadSequenceRef.current) { bucketRef.current = words; pendingBucketRef.current = null; setBucketRemaining(words.length); } }); }
     else { bucketRef.current = fetched; setExercise(fetched[0] || null); setMeaningAnswers([""]); setBucketRemaining(fetched.length); }
-  } catch { if (sequence === loadSequenceRef.current) { bucketRef.current = []; progressRef.current = null; setExercise(null); setError(copy.loadFailed); } } finally { if (sequence === loadSequenceRef.current) { loadingRef.current = false; setLoading(false); } } }, [copy.loadFailed, enrichWord, fetchWords, flushStats]);
-  const nextQuestion = useCallback(async () => { const progress = progressRef.current; if (!progress || loadingRef.current) return; if (pendingBucketRef.current) { setExercise(null); setLoading(true); bucketRef.current = await pendingBucketRef.current; pendingBucketRef.current = null; setLoading(false); } setGrade(null); setPhoneticRevealed(false); setForgotten(false); setWrongFlash(false); setAnswerCorrect(false); setAnswer(""); progress.index++;
+  } catch { if (sequence === loadSequenceRef.current) { bucketRef.current = []; progressRef.current = null; setExercise(null); setError(copyLoadFailedRef.current); } } finally { if (sequence === loadSequenceRef.current) { loadingRef.current = false; setLoading(false); } } }, [enrichWord, fetchWords, flushStats, persistProgress]);
+  const nextQuestion = useCallback(async () => {
+    const progress = progressRef.current;
+    if (!progress || loadingRef.current) return;
+    const sequence = loadSequenceRef.current;
+    if (pendingBucketRef.current) {
+      loadingRef.current = true;
+      setExercise(null);
+      setLoading(true);
+      try {
+        const readyBucket = await pendingBucketRef.current;
+        if (sequence !== loadSequenceRef.current) return;
+        bucketRef.current = readyBucket;
+        pendingBucketRef.current = null;
+      } catch {
+        if (sequence === loadSequenceRef.current) setError(copyLoadFailedRef.current);
+        return;
+      } finally {
+        if (sequence === loadSequenceRef.current) {
+          loadingRef.current = false;
+          setLoading(false);
+        }
+      }
+    }
+    if (sequence !== loadSequenceRef.current) return;
+    setGrade(null); setPhoneticRevealed(false); setForgotten(false); setWrongFlash(false); setAnswerCorrect(false); setAnswer(""); progress.index++;
     if (progress.index >= progress.order.length) { await loadMode(dataset, mode, true, false); return; }
-    localStorage.setItem(`${PROGRESS_PREFIX}${dataset}:${mode}`, JSON.stringify(progress)); const remaining = bucketRef.current.slice(1); bucketRef.current = remaining; setBucketRemaining(remaining.length); setExercise(remaining[0] || null); setMeaningAnswers([""]); setPosition(progress.index + 1);
+    persistProgress(dataset, mode, progress); const remaining = bucketRef.current.slice(1); bucketRef.current = remaining; setBucketRemaining(remaining.length); setExercise(remaining[0] || null); setMeaningAnswers([""]); setPosition(progress.index + 1);
     const refillThreshold = mode === "word" ? WORD_REFILL_THRESHOLD : DEFAULT_REFILL_THRESHOLD; const refillTarget = mode === "word" ? WORD_BUCKET_SIZE : DEFAULT_BUCKET_SIZE;
-    if (remaining.length < refillThreshold && !refillInFlightRef.current) { refillInFlightRef.current = true; const sequence = loadSequenceRef.current; if (!remaining.length) { loadingRef.current = true; setLoading(true); } try { const start = progress.index + remaining.length; const ids = progress.order.slice(start, progress.index + refillTarget); const fetched = await fetchWords(dataset, mode, ids); if (mode === "word") { let appended = 0; const queue = concurrentOrderedMap(fetched, WORD_WORKERS, enrichWord, ready => { if (sequence !== loadSequenceRef.current) return; const additions = ready.slice(appended); appended = ready.length; bucketRef.current = [...bucketRef.current, ...additions]; setBucketRemaining(bucketRef.current.length); if (!remaining.length && bucketRef.current.length) { setExercise(bucketRef.current[0]); setMeaningAnswers([""]); setLoading(false); loadingRef.current = false; } }); void queue.done.catch(() => { if (sequence === loadSequenceRef.current) setError(copy.loadFailed); }).finally(() => { if (sequence === loadSequenceRef.current) refillInFlightRef.current = false; }); }
-      else if (sequence === loadSequenceRef.current) { bucketRef.current = [...bucketRef.current, ...fetched]; setBucketRemaining(bucketRef.current.length); refillInFlightRef.current = false; if (!remaining.length) { setExercise(fetched[0] || null); setLoading(false); loadingRef.current = false; } }
-    } catch { if (sequence === loadSequenceRef.current) { refillInFlightRef.current = false; setError(copy.loadFailed); setLoading(false); loadingRef.current = false; } } }
-  }, [copy.loadFailed, dataset, enrichWord, fetchWords, loadMode, mode]);
-  useEffect(() => { if (!hashReady) return; const timer = window.setTimeout(() => void loadMode(dataset, mode), 0); return () => window.clearTimeout(timer); }, [dataset, hashReady, loadMode, mode]);
+    if (remaining.length < refillThreshold && !refillInFlightRef.current) {
+      refillInFlightRef.current = true;
+      if (!remaining.length) { loadingRef.current = true; setLoading(true); }
+      try {
+        const start = progress.index + remaining.length;
+        const ids = progress.order.slice(start, progress.index + refillTarget);
+        const fetched = await fetchWords(dataset, mode, ids);
+        if (sequence !== loadSequenceRef.current) return;
+        if (mode === "word") {
+          let appended = 0;
+          let shown = remaining.length > 0;
+          const queue = concurrentOrderedMap(fetched, WORD_WORKERS, enrichWord, ready => {
+            if (sequence !== loadSequenceRef.current) return;
+            const additions = ready.slice(appended);
+            appended = ready.length;
+            bucketRef.current = [...bucketRef.current, ...additions];
+            setBucketRemaining(bucketRef.current.length);
+            if (!shown && bucketRef.current.length) {
+              shown = true;
+              setExercise(bucketRef.current[0]);
+              setMeaningAnswers([""]);
+              setLoading(false);
+              loadingRef.current = false;
+            }
+          });
+          void queue.done.catch(() => {
+            if (sequence === loadSequenceRef.current) setError(copyLoadFailedRef.current);
+          }).finally(() => {
+            if (sequence === loadSequenceRef.current) {
+              refillInFlightRef.current = false;
+              if (!shown) {
+                setLoading(false);
+                loadingRef.current = false;
+              }
+            }
+          });
+        } else {
+          bucketRef.current = [...bucketRef.current, ...fetched];
+          setBucketRemaining(bucketRef.current.length);
+          refillInFlightRef.current = false;
+          if (!remaining.length) {
+            setExercise(fetched[0] || null);
+            setLoading(false);
+            loadingRef.current = false;
+          }
+        }
+      } catch {
+        if (sequence === loadSequenceRef.current) {
+          refillInFlightRef.current = false;
+          setError(copyLoadFailedRef.current);
+          setLoading(false);
+          loadingRef.current = false;
+        }
+      }
+    }
+  }, [dataset, enrichWord, fetchWords, loadMode, mode, persistProgress]);
+  const loadSelectedPractice = useEffectEvent((targetDataset: string, targetMode: Mode) => {
+    void loadMode(targetDataset, targetMode);
+  });
+  useEffect(() => {
+    if (!hashReady) return;
+    // An autosave can refresh the session while the learner is answering.
+    const timer = window.setTimeout(() => loadSelectedPractice(dataset, mode), 0);
+    return () => window.clearTimeout(timer);
+  }, [dataset, hashReady, mode]);
   useEffect(() => { if (mode === "phonetic" && exercise && autoSpeak) speak(exercise.english); }, [autoSpeak, exercise, mode, speak]);
   useEffect(() => {
-    if (!exercise || loading || forgotten || grade || searchOpen || syncOpen || favoriteOpen) return;
+    if (!exercise || loading || forgotten || answerCorrect || anyDialogOpen) return;
     const frame = window.requestAnimationFrame(() => answerInputRef.current?.focus());
     return () => window.cancelAnimationFrame(frame);
-  }, [exercise, favoriteOpen, forgotten, grade, loading, mode, searchOpen, syncOpen, wrongFlash]);
+  }, [answerCorrect, anyDialogOpen, exercise, forgotten, loading, mode, wrongFlash]);
 
-  const previousQuestion = useCallback(async () => { const progress = progressRef.current; if (!progress || progress.index <= 0 || loadingRef.current) return; progress.index--; localStorage.setItem(`${PROGRESS_PREFIX}${dataset}:${mode}`, JSON.stringify(progress)); await loadMode(dataset, mode); }, [dataset, loadMode, mode]);
+  const previousQuestion = useCallback(async () => { const progress = progressRef.current; if (!progress || progress.index <= 0 || loadingRef.current) return; progress.index--; persistProgress(dataset, mode, progress); await loadMode(dataset, mode); }, [dataset, loadMode, mode, persistProgress]);
   const revealPronunciation = useCallback(() => {
     if (mode !== "meaning" || !exercise || loading) return;
     setPhoneticRevealed(true);
     speak(exercise.english, true);
   }, [exercise, loading, mode, speak]);
+
+  const saveToDefault = useCallback(async (word: Exercise, practiceDataset: string) => {
+    const findDefault = (items: VocabularyCollection[]) => items.find(item => item.name.toLowerCase() === "default");
+    let target = findDefault(collectionsRef.current);
+    if (!target) {
+      target = findDefault((await vocabularyDrillApi.userData()).collections);
+      if (!target) {
+        try {
+          target = (await vocabularyDrillApi.createCollection("default")).collection;
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.code !== "collection_exists") throw error;
+          target = findDefault((await vocabularyDrillApi.userData()).collections);
+          if (!target) throw error;
+        }
+      }
+      const collection = target;
+      setCollections(current => current.some(item => item.collectionId === collection.collectionId) ? current : [...current, collection]);
+    }
+
+    const sourceDataset = word.sourceDataset || practiceDataset;
+    // Custom word IDs are allocated per collection. A copy needs a new ID in the destination.
+    const copyCustomWord = sourceDataset === "custom" && practiceDataset !== `collection:${target.collectionId}`;
+    if (copyCustomWord && target.items.some(item => item.dataset === "custom" && normalize(item.word) === normalize(word.english))) return;
+
+    const { saved, item } = await vocabularyDrillApi.addItem({
+      collectionId: target.collectionId,
+      dataset: sourceDataset,
+      sourceWordId: copyCustomWord ? undefined : word.id,
+      word: word.english,
+      phonetic: word.phonetic,
+      phonetics: word.phonetics,
+      meanings: word.meanings?.length ? word.meanings : [{ text: word.chinese, partOfSpeech: "other" }],
+      example: word.examples?.[0]?.en || "",
+    });
+    if (!saved || !item) throw new Error("Word was not saved");
+    const targetId = target.collectionId;
+    setCollections(current => current.map(collection => {
+      if (collection.collectionId !== targetId || collection.items.some(existing => existing.dataset === item.dataset && existing.sourceWordId === item.sourceWordId)) return collection;
+      return { ...collection, items: [...collection.items, item] };
+    }));
+  }, []);
+
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
-      if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.repeat) return;
+      if (!event.ctrlKey || event.altKey || event.metaKey || event.repeat || event.isComposing || anyDialogOpen) return;
       const key = event.key.toLocaleLowerCase();
+      if (key === "l") {
+        if (!exercise) return;
+        event.preventDefault();
+        setDictionaryOpen(true);
+        return;
+      }
+      if (event.shiftKey) return;
+      if (key === "m") {
+        if (!exercise || status !== "authenticated" || user?.status !== 1) return;
+        event.preventDefault();
+        void saveToDefault(exercise, dataset).then(
+          () => globalToast.success(copy.savedToDefault),
+          () => globalToast.error(copy.saveToDefaultFailed),
+        );
+        return;
+      }
       if (key !== "f" && key !== "j" && key !== "p") return;
-      if (key === "p" && (mode !== "meaning" || !exercise || loading || dictionaryOpen || searchOpen || syncOpen || favoriteOpen || customWordOpen || collectionDialogOpen)) return;
-      if (dictionaryOpen) return;
+      if (key === "p" && (mode !== "meaning" || !exercise || loading)) return;
       event.preventDefault();
       if (key === "f" && position > 1 && !loading) void previousQuestion();
-      if (key === "j" && position < total && !loading) void nextQuestion();
+      if (key === "j" && position <= total && total > 0 && !loading) void nextQuestion();
       if (key === "p") revealPronunciation();
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [collectionDialogOpen, customWordOpen, dictionaryOpen, exercise, favoriteOpen, loading, mode, nextQuestion, position, previousQuestion, revealPronunciation, searchOpen, syncOpen, total]);
+  }, [anyDialogOpen, copy.savedToDefault, copy.saveToDefaultFailed, dataset, exercise, loading, mode, nextQuestion, position, previousQuestion, revealPronunciation, saveToDefault, status, total, user?.status]);
   useEffect(() => {
     const handlePracticeKeyboard = (event: KeyboardEvent) => {
-      if (!exercise || loading || dictionaryOpen || searchOpen || syncOpen || favoriteOpen || customWordOpen || collectionDialogOpen || event.ctrlKey || event.altKey || event.metaKey) return;
+      if (!exercise || loading || anyDialogOpen || event.ctrlKey || event.altKey || event.metaKey) return;
       const target = event.target;
       const isEditable = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable);
       if (isEditable) return;
@@ -478,11 +749,18 @@ export default function VocabularyPracticeClient() {
       }
       if (event.key === "Backspace") {
         event.preventDefault();
-        setAnswer(value => value.slice(0, -1));
+        setAnswer(value => (mode === "meaning" ? lettersOnly(value) : value).slice(0, -1));
         answerInputRef.current?.focus();
         return;
       }
-      if (/^[a-zA-Z -]$/.test(event.key)) {
+      if (mode === "meaning") {
+        if (/^[a-zA-Z]$/.test(event.key)) {
+          event.preventDefault();
+          const maxLength = lettersOnly(exercise.english).length;
+          setAnswer(value => lettersOnly(value + event.key).slice(0, maxLength));
+          answerInputRef.current?.focus();
+        }
+      } else if (/^[a-zA-Z -]$/.test(event.key)) {
         event.preventDefault();
         setAnswer(value => wordInputOnly(value + event.key));
         answerInputRef.current?.focus();
@@ -536,9 +814,9 @@ export default function VocabularyPracticeClient() {
     const expectedMeanings = exerciseMeanings(exercise);
     const submittedMeanings = expectedMeanings.map((_meaning, index) => meaningAnswers[index]?.trim() || "");
     if (mode === "word" ? submittedMeanings.some(value => !value) : !answer.trim()) return;
-    if (mode !== "word") { const isCorrect = mode === "meaning" ? lettersOnly(answer) === lettersOnly(exercise.english) : normalize(answer) === normalize(exercise.english); if (isCorrect) { recordCorrect(); if (pauseAfterCorrect) setAnswerCorrect(true); else await nextQuestion(); } else { recordWrong(); setWrongFlash(false); window.requestAnimationFrame(() => { setWrongFlash(true); window.setTimeout(() => setWrongFlash(false), 650); }); } return; }
+    if (mode !== "word") { const isCorrect = mode === "meaning" ? lettersOnly(answer) === lettersOnly(exercise.english) : normalize(answer) === normalize(exercise.english); if (isCorrect) { recordCorrect(); if (mode === "meaning" && speakAfterCorrect) speak(exercise.english); if (pauseAfterCorrect) setAnswerCorrect(true); else await nextQuestion(); } else { recordWrong(); setWrongFlash(false); window.requestAnimationFrame(() => { setWrongFlash(true); window.setTimeout(() => setWrongFlash(false), 650); }); } return; }
     if (!selected || !provider) { setError(copy.llmNeeded); return; }
-    setLoading(true); setError(""); let result: Grade | null = null;
+    setLoading(true); setError(""); setGrade(null); let result: Grade | null = null;
     try {
       const client = new LlmClient({ profile: provider, model: selected.modelId, maxToolRounds: 3 });
       for await (const event of client.stream({
@@ -549,14 +827,14 @@ export default function VocabularyPracticeClient() {
       })) { if (event.type === "done") { const usage = event.response.usage; setTokenUsage(value => value + (usage?.totalTokens ?? (usage?.inputTokens || 0) + (usage?.outputTokens || 0))); break; } }
       if (!result) throw new Error("Incomplete grading workflow");
       const completed = result as Grade;
-      if (completed.isCorrect) { recordCorrect(); setLoading(false); if (pauseAfterCorrect) setAnswerCorrect(true); else await nextQuestion(); } else { recordWrong(); setGrade(null); setWrongFlash(false); window.requestAnimationFrame(() => { setWrongFlash(true); window.setTimeout(() => setWrongFlash(false), 650); }); }
+      if (completed.isCorrect) { recordCorrect(); setLoading(false); if (pauseAfterCorrect) setAnswerCorrect(true); else await nextQuestion(); } else { recordWrong(); setGrade(completed); setWrongFlash(false); window.requestAnimationFrame(() => { setWrongFlash(true); window.setTimeout(() => setWrongFlash(false), 650); }); }
     } catch { setError(copy.gradeFailed); } finally { setLoading(false); }
   }
 
   async function saveFavorite() {
     if (!exercise || !collectionId) return;
     try {
-      setFavoriteOpen(false); void vocabularyDrillApi.addItem({ collectionId, dataset: exercise.sourceDataset || dataset, sourceWordId: exercise.id, word: exercise.english, phonetic: exercise.phonetic, phonetics: exercise.phonetics, meanings: exercise.meanings || [{ text: exercise.chinese, partOfSpeech: "other" }], example: exercise.examples?.[0]?.en || "" }).then(() => setToast(copy.saved)).catch(() => undefined);
+      setFavoriteOpen(false); void vocabularyDrillApi.addItem({ collectionId, dataset: exercise.sourceDataset || dataset, sourceWordId: exercise.id, word: exercise.english, phonetic: exercise.phonetic, phonetics: exercise.phonetics, meanings: exercise.meanings || [{ text: exercise.chinese, partOfSpeech: "other" }], example: exercise.examples?.[0]?.en || "" }).then(() => globalToast.success(copy.saved)).catch(() => undefined);
     } catch { /* dialog remains usable after a failed collection creation */ }
   }
 
@@ -566,9 +844,10 @@ export default function VocabularyPracticeClient() {
     if (mode === "word") setMeaningAnswers(exerciseMeanings(exercise).map(meaning => meaning.text));
     else setAnswer(exercise.english);
     if (status !== "authenticated" || user?.status !== 1) return;
-    try { let target = collections.find(item => item.name.toLocaleLowerCase() === "default"); if (!target) { const created = await vocabularyDrillApi.createCollection("default"); target = created.collection; setCollections(current => [...current, created.collection]); }
-      const meanings = exercise.meanings || [{ text: exercise.chinese, partOfSpeech: "other" as const }]; const sourceDataset = exercise.sourceDataset || dataset; await vocabularyDrillApi.addItem({ collectionId: target.collectionId, dataset: sourceDataset, sourceWordId: exercise.id, word: exercise.english, phonetic: exercise.phonetic, phonetics: exercise.phonetics, meanings, example: exercise.examples?.[0]?.en || "" }); setCollections(current => current.map(collection => collection.collectionId !== target.collectionId || collection.items.some(item => Number(item.sourceWordId) === exercise.id && item.dataset === sourceDataset) ? collection : { ...collection, items: [...collection.items, { dataset: sourceDataset, sourceWordId: exercise.id, word: exercise.english, phonetic: exercise.phonetic, phonetics: exercise.phonetics, meanings, example: exercise.examples?.[0]?.en || "", appearanceCount: 0, correctCount: 0, wrongCount: 0 }] })); setToast(copy.answerSavedToDefault);
-    } catch { setToast(copy.answerSaveFailed); }
+    try {
+      await saveToDefault(exercise, dataset);
+      globalToast.success(copy.answerSavedToDefault);
+    } catch { globalToast.error(copy.answerSaveFailed); }
   }
 
   async function deleteFromCollection() {
@@ -577,18 +856,18 @@ export default function VocabularyPracticeClient() {
       await flushStats();
       await vocabularyDrillApi.deleteItem(collection.collectionId, exercise.id, exercise.sourceDataset);
       const remainingItems = collection.items.filter(word => Number(word.sourceWordId) !== exercise.id || (exercise.sourceDataset && word.dataset !== exercise.sourceDataset));
-      const updatedCollections = collections.map(item => item.collectionId === collection.collectionId ? { ...item, items: remainingItems } : item); collectionsRef.current = updatedCollections; setCollections(updatedCollections); setToast(copy.removedFromCollection);
+      const updatedCollections = collections.map(item => item.collectionId === collection.collectionId ? { ...item, items: remainingItems } : item); collectionsRef.current = updatedCollections; setCollections(updatedCollections); globalToast.success(copy.removedFromCollection);
       if (!remainingItems.length) { setDataset("ncee"); return; }
       const progress = progressRef.current;
       if (progress) {
         const remainingIds = remainingItems.map(item => Number(item.sourceWordId)); const available = new Set(remainingIds); const seen = new Set<number>();
         const afterCurrent = [...progress.order.slice(progress.index + 1), ...progress.order.slice(0, progress.index)].filter(id => available.has(id) && !seen.has(id) && Boolean(seen.add(id)));
         progress.order = [...afterCurrent, ...remainingIds.filter(id => !seen.has(id) && Boolean(seen.add(id)))]; progress.index = 0;
-        localStorage.setItem(`${PROGRESS_PREFIX}${dataset}:${mode}`, JSON.stringify(progress));
+        persistProgress(dataset, mode, progress);
       }
       await loadMode(dataset, mode);
     }
-    catch { setToast(copy.removeFailed); } finally { setDeleting(false); }
+    catch { globalToast.error(copy.removeFailed); } finally { setDeleting(false); }
   }
 
   async function deleteSelectedCollection() {
@@ -596,13 +875,14 @@ export default function VocabularyPracticeClient() {
     setDeletingCollection(true);
     try {
       await flushStats().catch(() => undefined);
+      await Promise.allSettled(modes.map(practiceMode => progressUploadsRef.current.get(`${user?.userId}:collection:${selectedCollection.collectionId}:${practiceMode}`)));
       await vocabularyDrillApi.deleteCollection(selectedCollection.collectionId);
       const nextCollections = collections.filter(item => item.collectionId !== selectedCollection.collectionId);
       collectionsRef.current = nextCollections;
       setCollections(nextCollections); setDataset("ncee"); setCollectionDeleteOpen(false);
       for (const practiceMode of modes) localStorage.removeItem(`${PROGRESS_PREFIX}collection:${selectedCollection.collectionId}:${practiceMode}`);
-      setToast(copy.collectionDeleted);
-    } catch { setToast(copy.collectionDeleteFailed); }
+      globalToast.success(copy.collectionDeleted);
+    } catch { globalToast.error(copy.collectionDeleteFailed); }
     finally { setDeletingCollection(false); }
   }
 
@@ -617,16 +897,16 @@ export default function VocabularyPracticeClient() {
       const normalized = data.collections.map(collection => ({ ...collection, items: collection.items.map(item => ({ ...item, sourceWordId: Number(item.sourceWordId), meanings: normalizeMeanings(item.meanings) })) }));
       collectionsRef.current = normalized; setCollections(normalized);
       const remaining = normalized.find(item => item.collectionId === sourceCollection.collectionId)?.items || [];
-      setToast(result.restored ? copy.restoredToOriginal : copy.movedToTransferred);
+      globalToast.success(result.restored ? copy.restoredToOriginal : copy.movedToTransferred);
       if (!remaining.length) setDataset(`collection:${result.destinationCollectionId}`); else await loadMode(dataset, mode);
-    } catch { setToast(copy.transferFailed); }
+    } catch { globalToast.error(copy.transferFailed); }
     finally { setTransferring(false); }
   }
 
   useEffect(() => {
     const handleDeleteShortcut = (event: KeyboardEvent) => {
       if (event.key.toLocaleLowerCase() !== "d" || !event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.repeat) return;
-      if (!dataset.startsWith("collection:") || !exercise || loading || deleting || dictionaryOpen || searchOpen || syncOpen || favoriteOpen || customWordOpen || collectionDialogOpen) return;
+      if (!dataset.startsWith("collection:") || !exercise || loading || deleting || anyDialogOpen) return;
       event.preventDefault();
       void deleteFromCollection();
     };
@@ -636,7 +916,7 @@ export default function VocabularyPracticeClient() {
   useEffect(() => {
     const handleTransferShortcut = (event: KeyboardEvent) => {
       if (event.key.toLocaleLowerCase() !== "i" || !event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.repeat) return;
-      if (!dataset.startsWith("collection:") || !exercise || loading || deleting || transferring || dictionaryOpen || searchOpen || syncOpen || favoriteOpen || customWordOpen || collectionDialogOpen) return;
+      if (!dataset.startsWith("collection:") || !exercise || loading || deleting || transferring || anyDialogOpen) return;
       event.preventDefault();
       void transferCollectionItem();
     };
@@ -645,27 +925,34 @@ export default function VocabularyPracticeClient() {
   });
 
   async function uploadProgress() {
-    const progress = progressRef.current; if (!progress) return; setSyncBusy(true); setSyncError("");
-    try { await vocabularyDrillApi.saveProgress({ dataset, mode, order: progress.order, index: progress.index, orderGeneratedAt: progress.orderGeneratedAt }); setSyncOpen(false); setToast(copy.cloudSaved); }
+    const progress = progressRef.current;
+    if (!progress || !user?.userId) return;
+    setSyncBusy(true); setSyncError("");
+    try { await queueProgressUpload(user.userId, dataset, mode, progress); setSyncOpen(false); globalToast.success(copy.cloudSaved); }
     catch { setSyncError(copy.syncFailed); } finally { setSyncBusy(false); }
   }
 
   async function downloadProgress() {
+    const account = user?.userId;
+    if (!account) return;
     setSyncBusy(true); setSyncError("");
-    try { const data = await vocabularyDrillApi.userData(); const progress = data.progress.find(item => item.dataset === dataset && item.mode === mode); if (!progress) { setSyncError(copy.noCloudProgress); return; }
-      localStorage.setItem(`${PROGRESS_PREFIX}${dataset}:${mode}`, JSON.stringify({ order: progress.order, index: progress.index, orderGeneratedAt: progress.orderGeneratedAt })); setSyncOpen(false); await loadMode(dataset, mode); setToast(copy.cloudProgressDownloaded);
+    try {
+      await progressUploadsRef.current.get(`${account}:${dataset}:${mode}`)?.catch(() => undefined);
+      if (authSession.getSnapshot().user?.userId !== account) return;
+      const data = await vocabularyDrillApi.userData(); const progress = data.progress.find(item => item.dataset === dataset && item.mode === mode); if (!progress) { setSyncError(copy.noCloudProgress); return; }
+      localStorage.setItem(`${PROGRESS_PREFIX}${dataset}:${mode}`, JSON.stringify({ order: progress.order, index: progress.index, orderGeneratedAt: progress.orderGeneratedAt })); setSyncOpen(false); await loadMode(dataset, mode); globalToast.success(copy.cloudProgressDownloaded);
     } catch { setSyncError(copy.syncFailed); } finally { setSyncBusy(false); }
   }
 
   return <div className="page-below-navbar flex flex-col"><Box component="main" sx={{ flex: 1, px: { xs: 2, md: 3 }, py: 5 }}><Box sx={{ maxWidth: 780, mx: "auto" }}>
     <Card variant="outlined" sx={{ borderRadius: 3, overflow: mode === "meaning" ? "visible" : "hidden" }}><CardContent><Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "minmax(0,1fr) auto" }, gap: 1.25, alignItems: "center" }}><Autocomplete size="small" options={datasets} value={datasets.find((item) => item.id === dataset) || builtInDatasets[0]} disableClearable getOptionLabel={(item) => item.name} onChange={(_event, value) => setDataset(value.id)} renderInput={(params) => <TextField {...params} label={copy.dataset} slotProps={{ ...params.slotProps, htmlInput: { ...params.slotProps.htmlInput, readOnly: true, sx: { userSelect: "none", cursor: "pointer" } } }} />} /><Stack direction="row" spacing={.5} sx={{ justifyContent: { xs: "flex-start", md: "flex-end" } }}><Tooltip title={copy.addCustomWord}><span><IconButton size="small" aria-label={copy.addCustomWord} disabled={status !== "authenticated" || user?.status !== 1} onClick={() => setCustomWordOpen(true)}><AddRoundedIcon fontSize="small" /></IconButton></span></Tooltip><Tooltip title={copy.createCollection}><span><IconButton size="small" aria-label={copy.createCollection} disabled={status !== "authenticated" || user?.status !== 1} onClick={() => { setResumeFavoriteAfterCollectionCreate(false); setCollectionDialogOpen(true); }}><CreateNewFolderRoundedIcon fontSize="small" /></IconButton></span></Tooltip>{selectedCollection && <Tooltip title={copy.deleteCurrentCollection}><IconButton size="small" color="error" aria-label={copy.deleteCurrentCollection} onClick={() => setCollectionDeleteOpen(true)}><DeleteForeverRoundedIcon fontSize="small" /></IconButton></Tooltip>}</Stack></Box></CardContent><Tabs value={mode} onChange={(_event, value: Mode) => { if (value === "phonetic") choosePhoneticTabGlyph(); setMode(value); window.location.hash = value; }} variant="fullWidth"><Tab value="phonetic" aria-label={copy.phonetic} label={<Tooltip title={copy.phonetic}><Box><ModeLabel from={phoneticTabGlyph} to="A" /></Box></Tooltip>} /><Tab value="meaning" aria-label={copy.meaning} label={<Tooltip title={copy.meaning}><Box><ModeLabel from="文" to="A" /></Box></Tooltip>} /><Tab value="word" aria-label={copy.word} label={<Tooltip title={copy.word}><Box><ModeLabel from="A" to="文" /></Box></Tooltip>} /></Tabs><CardContent><Stack spacing={2.25}>
       <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}><Box sx={{ flex: 1 }}><Typography variant="caption" color="text.secondary">{copy.progress}：{position} / {total || "…"}</Typography><LinearProgress variant={total ? "determinate" : "indeterminate"} value={total ? position / total * 100 : undefined} sx={{ mt: .5 }} /><Stack direction="row" spacing={1.5} sx={{ mt: .5 }}><Typography variant="caption" color="text.secondary">{copy.bucket}: {bucketRemaining} / {bucketCapacity} · {copy.refillThreshold}: {refillThreshold}</Typography>{mode === "word" && <Typography variant="caption" color="text.secondary">{copy.tokens}: {tokenUsage}</Typography>}</Stack></Box><Stack direction="row" spacing={.5}><Tooltip title={copy.sync}><span><IconButton size="small" aria-label={copy.sync} disabled={status !== "authenticated" || user?.status !== 1} onClick={() => { setSyncError(""); setSyncOpen(true); }}><CloudSyncRoundedIcon fontSize="small" /></IconButton></span></Tooltip><Tooltip title={copy.reset}><IconButton size="small" aria-label={copy.reset} disabled={loading} onClick={() => void loadMode(dataset, mode, true)}><RestartAltRoundedIcon fontSize="small" /></IconButton></Tooltip></Stack></Stack>
-      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}><Tooltip title={copy.previousWithShortcut} arrow><span><IconButton aria-label={copy.previous} disabled={loading || position <= 1} onClick={() => void previousQuestion()}><ChevronLeftRoundedIcon /></IconButton></span></Tooltip><TextField fullWidth size="small" label={copy.findWord} value={searchWord} onChange={event => setSearchWord(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void findWord(); } }} slotProps={{ input: { endAdornment: <Tooltip title={copy.searchWithShortcut}><IconButton edge="end" onClick={() => void findWord()}><SearchRoundedIcon /></IconButton></Tooltip> } }} /><Tooltip title={copy.nextWithShortcut} arrow><span><IconButton aria-label={copy.next} disabled={loading || position >= total} onClick={() => void nextQuestion()}><NavigateNextRoundedIcon /></IconButton></span></Tooltip></Stack>
-      {mode === "word" && models.length > 0 && <Autocomplete size="small" options={models} value={selected} disableClearable getOptionLabel={(item) => item.name || item.modelId} isOptionEqualToValue={(a, b) => a.id === b.id} onChange={(_e, value) => setModelId(value.id)} renderInput={(params) => <TextField {...params} label={copy.model} />} />}
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}><Tooltip title={copy.previousWithShortcut} arrow><span><IconButton aria-label={copy.previous} disabled={loading || position <= 1} onClick={() => void previousQuestion()}><ChevronLeftRoundedIcon /></IconButton></span></Tooltip><TextField fullWidth size="small" label={copy.findWord} value={searchWord} onChange={event => setSearchWord(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void findWord(); } }} slotProps={{ input: { endAdornment: <Tooltip title={copy.searchWithShortcut}><IconButton edge="end" onClick={() => void findWord()}><SearchRoundedIcon /></IconButton></Tooltip> } }} /><Tooltip title={copy.nextWithShortcut} arrow><span><IconButton aria-label={copy.next} disabled={loading || total === 0 || position > total} onClick={() => void nextQuestion()}><NavigateNextRoundedIcon /></IconButton></span></Tooltip></Stack>
+      {mode === "word" && models.length > 0 && <Autocomplete size="small" options={models} value={selected} disableClearable getOptionLabel={(item) => item.name || item.modelId} isOptionEqualToValue={(a, b) => a.id === b.id} onChange={(_e, value) => setModelId(value.id)} renderInput={(params) => <TextField {...params} label={copy.model} slotProps={{ ...params.slotProps, htmlInput: { ...params.slotProps.htmlInput, readOnly: true, sx: { userSelect: "none", cursor: "pointer" } } }} />} />}
       {mode === "word" && exercise?.exerciseKind !== "dictionary" && (!selected || !provider) && <Alert severity="info" action={<Button component={Link} href={settingsUrl}>{copy.settings}</Button>}>{copy.llmNeeded}</Alert>}
       {error && <Alert severity="error">{error}</Alert>}
       {loading && !exercise ? <Box sx={{ display: "grid", placeItems: "center", py: 7 }}><CircularProgress /></Box> : exercise && <>
-        <Box sx={{ display: "grid", placeItems: "center", textAlign: "center", pt: 5.25, pb: .5, position: "relative" }}><Stack direction="row" spacing={.5} sx={{ position: "absolute", left: 0, top: 0, alignItems: "center" }}><Tooltip title={copy.lookUpCurrentWord}><IconButton size="small" color="primary" aria-label={copy.openDictionary} onClick={() => setDictionaryOpen(true)} sx={{ width: 36, height: 36, border: 1, borderColor: "divider", borderRadius: 1.5, bgcolor: "action.hover" }}><MenuBookRoundedIcon fontSize="small" /></IconButton></Tooltip>{mode === "phonetic" && <AutoSpeakButton copy={copy} active={autoSpeak} onClick={() => { const checked = !autoSpeak; setAutoSpeak(checked); localStorage.setItem(AUTO_SPEAK_KEY, String(checked)); }} />}{mode === "meaning" && <FirstLetterHintButton copy={copy} active={firstLetterHint} onClick={() => { const checked = !firstLetterHint; setFirstLetterHint(checked); localStorage.setItem(FIRST_LETTER_HINT_KEY, String(checked)); }} />}<PauseAfterCorrectButton copy={copy} active={pauseAfterCorrect} onClick={() => { const checked = !pauseAfterCorrect; setPauseAfterCorrect(checked); localStorage.setItem(PAUSE_AFTER_CORRECT_KEY, String(checked)); }} /></Stack><Stack direction="row" sx={{ position: "absolute", right: 0, top: 0 }}>{dataset.startsWith("collection:") && <><IconButton size="small" color="primary" title={`${collections.find(item => dataset === `collection:${item.collectionId}`)?.name.toLocaleLowerCase() === "transferred" ? copy.restoreToOriginalCollection : copy.moveToTransferred} (Ctrl + I)`} disabled={transferring || deleting} onClick={() => void transferCollectionItem()}>{transferring ? <CircularProgress size={18} /> : <DriveFileMoveRoundedIcon fontSize="small" />}</IconButton><IconButton size="small" color="error" title={copy.removeFromCollectionWithShortcut} disabled={deleting || transferring} onClick={() => void deleteFromCollection()}>{deleting ? <CircularProgress size={18} /> : <DeleteOutlineRoundedIcon fontSize="small" />}</IconButton></>}<IconButton size="small" title={copy.favorite} disabled={status !== "authenticated" || user?.status !== 1} onClick={() => setFavoriteOpen(true)}><BookmarkAddRoundedIcon fontSize="small" /></IconButton></Stack>
+        <Box sx={{ display: "grid", placeItems: "center", textAlign: "center", pt: 5.25, pb: .5, position: "relative" }}><Stack direction="row" spacing={.5} sx={{ position: "absolute", left: 0, top: 0, alignItems: "center" }}><Tooltip title={copy.lookupWithShortcut}><IconButton size="small" color="primary" aria-label={copy.openDictionary} onClick={() => setDictionaryOpen(true)} sx={{ width: 36, height: 36, border: 1, borderColor: "divider", borderRadius: 1.5, bgcolor: "action.hover" }}><MenuBookRoundedIcon fontSize="small" /></IconButton></Tooltip>{mode === "phonetic" && <AutoSpeakButton copy={copy} active={autoSpeak} onClick={() => { const checked = !autoSpeak; setAutoSpeak(checked); localStorage.setItem(AUTO_SPEAK_KEY, String(checked)); }} />}{mode === "meaning" && <FirstLetterHintButton copy={copy} active={firstLetterHint} onClick={() => { const checked = !firstLetterHint; firstLetterHintRef.current = checked; setFirstLetterHint(checked); localStorage.setItem(FIRST_LETTER_HINT_KEY, String(checked)); bucketRef.current = bucketRef.current.map(item => ({ ...item, hintIndexes: randomHintIndexes(item.english, checked) })); setExercise(current => { if (!current) return current; const updated = bucketRef.current.find(item => item.id === current.id && item.sourceDataset === current.sourceDataset); return updated || { ...current, hintIndexes: randomHintIndexes(current.english, checked) }; }); }} />}{mode === "meaning" && <SpeakAfterCorrectButton copy={copy} active={speakAfterCorrect} onClick={() => { const checked = !speakAfterCorrect; setSpeakAfterCorrect(checked); localStorage.setItem(SPEAK_AFTER_CORRECT_KEY, String(checked)); }} />}<PauseAfterCorrectButton copy={copy} active={pauseAfterCorrect} onClick={() => { const checked = !pauseAfterCorrect; setPauseAfterCorrect(checked); localStorage.setItem(PAUSE_AFTER_CORRECT_KEY, String(checked)); }} /></Stack><Stack direction="row" sx={{ position: "absolute", right: 0, top: 0 }}>{dataset.startsWith("collection:") && <><IconButton size="small" color="primary" title={`${collections.find(item => dataset === `collection:${item.collectionId}`)?.name.toLocaleLowerCase() === "transferred" ? copy.restoreToOriginalCollection : copy.moveToTransferred} (Ctrl + I)`} disabled={transferring || deleting} onClick={() => void transferCollectionItem()}>{transferring ? <CircularProgress size={18} /> : <DriveFileMoveRoundedIcon fontSize="small" />}</IconButton><IconButton size="small" color="error" title={copy.removeFromCollectionWithShortcut} disabled={deleting || transferring} onClick={() => void deleteFromCollection()}>{deleting ? <CircularProgress size={18} /> : <DeleteOutlineRoundedIcon fontSize="small" />}</IconButton></>}<IconButton size="small" aria-label={copy.favorite} title={`${copy.favorite} · ${copy.favoriteToDefaultWithShortcut}`} disabled={status !== "authenticated" || user?.status !== 1} onClick={() => setFavoriteOpen(true)}><BookmarkAddRoundedIcon fontSize="small" /></IconButton></Stack>
           {mode === "phonetic" && <PronunciationCard exercise={exercise} listenLabel={copy.listen} onSpeak={() => speak(exercise.english, true)} />}
           {mode === "meaning" && <Stack spacing={1} sx={{ width: "100%", alignItems: "center" }}><MeaningDisplay exercise={exercise} label={copy.referenceMeanings} />{exercise.duplicateCount > 1 && <Chip size="small" variant="outlined" label={`${copy.ambiguous} (${exercise.duplicateCount})`} />}{phoneticRevealed && <PronunciationCard exercise={exercise} listenLabel={copy.listen} />}<Tooltip title={copy.showPronunciationWithShortcut}><Button size="small" variant="text" startIcon={<CampaignRoundedIcon />} onClick={revealPronunciation}>{copy.showPronunciation}</Button></Tooltip></Stack>}
           {mode === "word" && <Stack spacing={1} sx={{ alignItems: "center" }}><Typography variant="h3" color={wrongFlash ? "error" : "primary"} sx={{ fontWeight: 750, animation: wrongFlash ? "wrongPulse .22s ease-in-out 3" : "none", "@keyframes wrongPulse": { "0%,100%": { opacity: 1 }, "50%": { opacity: .2 } } }}>{exercise.english}</Typography><Stack direction="row" spacing={.5}>{[...new Set((exercise.meanings || []).map(meaning => meaning.partOfSpeech))].map(part => <Chip key={part} size="small" label={part} />)}</Stack></Stack>}
@@ -674,28 +961,51 @@ export default function VocabularyPracticeClient() {
         {mode === "phonetic" && (forgotten || answerCorrect) && Boolean(exercise.meanings?.length || exercise.chinese) && <MeaningDisplay exercise={exercise} label={copy.referenceMeanings} />}
         {(forgotten || answerCorrect) && Boolean(exercise.examples?.length) && <Box sx={{ p: 2, borderLeft: 3, borderColor: "primary.main", bgcolor: "action.hover", borderRadius: 1 }}><Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>{copy.dictionaryExamples}</Typography>{exercise.examples?.slice(0, 3).map((example, index) => <Box key={index} sx={{ mt: .75 }}><Typography variant="body2" sx={{ fontStyle: "italic" }}>{example.en}</Typography>{example.zh && <Typography variant="body2" color="text.secondary">{example.zh}</Typography>}</Box>)}</Box>}
         {!(mode === "word" && exercise.exerciseKind === "dictionary") && <Tooltip title={copy.forgotWithShortcut}><Box component="span" sx={{ display: "flex", width: "100%" }}><Button fullWidth size="large" variant="outlined" disabled={loading || forgotten || answerCorrect} onClick={() => void forgetAnswer()}>{copy.forgot}<Box component="kbd" sx={{ minWidth: 22, height: 22, ml: .75, px: .6, display: "inline-grid", placeItems: "center", border: "1px solid #808080", borderRadius: 1, bgcolor: "background.paper", color: "inherit", boxShadow: "0 2px 0 rgba(0,0,0,.35)", fontFamily: "monospace", fontSize: 13, lineHeight: 1 }}>;</Box></Button></Box></Tooltip>}
-        {exercise.exerciseKind === "dictionary" && mode === "word" ? <Tooltip title={`${copy.next} (Ctrl + J)`}><Button fullWidth size="large" variant="contained" endIcon={<NavigateNextRoundedIcon />} onClick={() => void nextQuestion()}>{copy.next}</Button></Tooltip> : forgotten || answerCorrect ? <Tooltip title={`${copy.next} (Ctrl + J)`}><Button fullWidth size="large" variant="contained" color={answerCorrect ? "success" : "primary"} endIcon={<NavigateNextRoundedIcon />} onClick={() => void nextQuestion()}>{copy.next}</Button></Tooltip> : !grade ? <Tooltip title={mode === "word" ? copy.check : `${copy.check} (Enter)`}><Box component="span" sx={{ display: "flex", justifyContent: "center" }}><Button size="large" variant="contained" disabled={loading || (mode === "word" ? exerciseMeanings(exercise).some((_meaning, index) => !meaningAnswers[index]?.trim()) || !selected || !provider : !answer.trim())} onClick={() => void checkAnswer()}>{loading ? copy.checking : copy.check}</Button></Box></Tooltip> : <><Alert severity="warning">{grade.feedback}</Alert><Tooltip title={`${copy.next} (Ctrl + J)`}><Button fullWidth size="large" variant="contained" endIcon={<NavigateNextRoundedIcon />} onClick={() => void nextQuestion()}>{copy.next}</Button></Tooltip></>}
+        {grade && !grade.isCorrect && !forgotten && !answerCorrect && <Alert severity="warning">{grade.feedback}</Alert>}
+        {exercise.exerciseKind === "dictionary" && mode === "word" ? <Tooltip title={`${copy.next} (Ctrl + J)`}><Button fullWidth size="large" variant="contained" endIcon={<NavigateNextRoundedIcon />} onClick={() => void nextQuestion()}>{copy.next}</Button></Tooltip> : forgotten || answerCorrect ? <Tooltip title={`${copy.next} (Ctrl + J)`}><Button fullWidth size="large" variant="contained" color={answerCorrect ? "success" : "primary"} endIcon={<NavigateNextRoundedIcon />} onClick={() => void nextQuestion()}>{copy.next}</Button></Tooltip> : <Tooltip title={mode === "word" ? copy.check : `${copy.check} (Enter)`}><Box component="span" sx={{ display: "flex", justifyContent: "center" }}><Button size="large" variant="contained" disabled={loading || (mode === "word" ? exerciseMeanings(exercise).some((_meaning, index) => !meaningAnswers[index]?.trim()) || !selected || !provider : !answer.trim())} onClick={() => void checkAnswer()}>{loading ? copy.checking : copy.check}</Button></Box></Tooltip>}
       </>}
       <Typography component="a" href="https://github.com/Jimmy-xuzimo/gaokao-vocab" target="_blank" rel="noreferrer" variant="caption" color="text.secondary" sx={{ alignSelf: "center" }}>{copy.source}</Typography>
     </Stack></CardContent></Card>
-    <VocabularyItemDialog open={customWordOpen} locale={locale} collections={collections} initialCollectionId={dataset.startsWith("collection:") ? dataset.slice(11) : collectionId} onClose={() => setCustomWordOpen(false)} onCollectionCreated={collection => { setCollections(current => [...current, collection]); setCollectionId(collection.collectionId); }} onSaved={(targetCollectionId, item) => { setCollections(current => current.map(collection => collection.collectionId === targetCollectionId ? { ...collection, items: [...collection.items, item] } : collection)); setCollectionId(targetCollectionId); setToast(copy.customWordSaved); }} />
+    <VocabularyItemDialog open={customWordOpen} locale={locale} collections={collections} initialCollectionId={dataset.startsWith("collection:") ? dataset.slice(11) : collectionId} onClose={() => setCustomWordOpen(false)} onCollectionCreated={collection => { setCollections(current => [...current, collection]); setCollectionId(collection.collectionId); }} onSaved={(targetCollectionId, item) => { setCollections(current => current.map(collection => collection.collectionId === targetCollectionId ? { ...collection, items: [...collection.items, item] } : collection)); setCollectionId(targetCollectionId); globalToast.success(copy.customWordSaved); }} />
   </Box></Box><Footer />
   <Dialog open={dictionaryOpen} onClose={() => setDictionaryOpen(false)} fullWidth maxWidth="lg" slotProps={{ paper: { sx: { height: { xs: "92dvh", sm: "82dvh" }, borderRadius: { xs: 2, sm: 3 } } } }}>
     <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 1.25, pr: 1 }}><MenuBookRoundedIcon color="primary" /><Box sx={{ flex: 1 }}><Typography component="span" variant="h6" sx={{ fontWeight: 700 }}>{copy.dictionary}</Typography>{exercise && <Typography component="span" color="text.secondary" sx={{ ml: 1 }}>· {exercise.english}</Typography>}</Box><IconButton aria-label={copy.closeDictionary} onClick={() => setDictionaryOpen(false)}><CloseRoundedIcon /></IconButton></DialogTitle>
     <DialogContent dividers sx={{ p: { xs: 1.5, sm: 3 }, bgcolor: "background.default" }}>{dictionaryOpen && exercise && <DictionaryLookup key={exercise.english} initialWord={exercise.english} embedded />}</DialogContent>
   </Dialog>
   <Dialog open={searchOpen} onClose={() => setSearchOpen(false)} fullWidth maxWidth="sm"><DialogTitle>{copy.searchTitle(searchWord.trim())}</DialogTitle><DialogContent dividers>{searchBusy ? <Box sx={{ display: "grid", placeItems: "center", py: 4 }}><CircularProgress /></Box> : searchResults.length ? <Stack spacing={1.5}>{searchResults.map(item => <Box key={item.id} sx={{ py: 1, borderBottom: 1, borderColor: "divider" }}><Typography variant="h6" sx={{ fontWeight: 700 }}>{item.english}</Typography>{item.phonetic && <Typography color="primary" sx={{ fontFamily: "serif" }}>{item.phonetic}</Typography>}<Typography color="text.secondary">{item.chinese}</Typography></Box>)}</Stack> : <Typography color="text.secondary" sx={{ py: 3, textAlign: "center" }}>{copy.noMatchingWords}</Typography>}</DialogContent><DialogActions><Button onClick={() => setSearchOpen(false)}>{copy.close}</Button></DialogActions></Dialog>
-  <Dialog open={syncOpen} onClose={() => { if (!syncBusy) setSyncOpen(false); }} fullWidth maxWidth="xs"><DialogTitle>{copy.syncTitle}</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}><Alert severity="info">{copy.syncHint}</Alert>{syncError && <Alert severity="error">{syncError}</Alert>}<Typography>{datasets.find(item => item.id === dataset)?.name} · {copy[mode]}</Typography></Stack></DialogContent><DialogActions><Button disabled={syncBusy} startIcon={<CloudDownloadRoundedIcon />} onClick={() => void downloadProgress()}>{copy.downloadProgress}</Button><Button disabled={syncBusy || !exercise} variant="contained" startIcon={syncBusy ? <CircularProgress size={16} /> : <CloudUploadRoundedIcon />} onClick={() => void uploadProgress()}>{copy.uploadProgress}</Button></DialogActions></Dialog>
+  <Dialog open={syncOpen} onClose={() => { if (!syncBusy) setSyncOpen(false); }} fullWidth maxWidth="xs">
+    <DialogTitle>{copy.syncTitle}</DialogTitle>
+    <DialogContent>
+      <Stack spacing={2} sx={{ pt: 1 }}>
+        <Box>
+          <FormControlLabel
+            label={copy.autoSaveProgress}
+            control={<Switch checked={Boolean(user?.userId && autoSaveAccount === user.userId)} disabled={syncBusy} onChange={(_event, checked) => {
+              const account = user?.userId;
+              if (!account) return;
+              localStorage.setItem(AUTO_SAVE_PROGRESS_PREFIX + account, String(checked));
+              setAutoSaveAccount(checked ? account : null);
+              autoSaveFailedRef.current = false;
+            }} />}
+          />
+          <Typography variant="body2" color="text.secondary">{copy.autoSaveHint}</Typography>
+        </Box>
+        <Alert severity="info">{copy.syncHint}</Alert>
+        {syncError && <Alert severity="error">{syncError}</Alert>}
+        <Typography>{datasets.find(item => item.id === dataset)?.name} · {copy[mode]}</Typography>
+      </Stack>
+    </DialogContent>
+    <DialogActions><Button disabled={syncBusy} startIcon={<CloudDownloadRoundedIcon />} onClick={() => void downloadProgress()}>{copy.downloadProgress}</Button><Button disabled={syncBusy || !exercise} variant="contained" startIcon={syncBusy ? <CircularProgress size={16} /> : <CloudUploadRoundedIcon />} onClick={() => void uploadProgress()}>{copy.uploadProgress}</Button></DialogActions>
+  </Dialog>
   <Dialog open={favoriteOpen} onClose={() => setFavoriteOpen(false)} fullWidth maxWidth="xs"><DialogTitle>{copy.favorite}</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}><Autocomplete options={[...collections, { collectionId: "__new__", name: copy.newCollection, items: [] }]} value={collections.find(item => item.collectionId === collectionId) || null} getOptionLabel={item => item.name} isOptionEqualToValue={(a, b) => a.collectionId === b.collectionId} onChange={(_e, value) => { if (value?.collectionId === "__new__") { setFavoriteOpen(false); setResumeFavoriteAfterCollectionCreate(true); setCollectionDialogOpen(true); } else setCollectionId(value?.collectionId || ""); }} renderInput={params => <TextField {...params} label={copy.chooseCollection} slotProps={{ ...params.slotProps, htmlInput: { ...params.slotProps.htmlInput, readOnly: true, sx: { userSelect: "none", cursor: "pointer" } } }} />} /></Stack></DialogContent><DialogActions><Button onClick={() => setFavoriteOpen(false)}>{copy.cancel}</Button><Button variant="contained" disabled={!collectionId} onClick={() => void saveFavorite()}>{copy.favorite}</Button></DialogActions></Dialog>
   <CollectionDialog open={collectionDialogOpen} locale={locale} onClose={() => { setCollectionDialogOpen(false); setResumeFavoriteAfterCollectionCreate(false); }} onCreated={collection => { setCollections(current => [...current, collection]); setCollectionId(collection.collectionId); if (resumeFavoriteAfterCollectionCreate) setFavoriteOpen(true); }} />
-  <Dialog open={collectionDeleteOpen} onClose={deletingCollection ? undefined : () => setCollectionDeleteOpen(false)} fullWidth maxWidth="xs"><DialogTitle>{copy.deleteCollection}</DialogTitle><DialogContent><Alert severity="warning">{copy.deleteCollectionConfirmation(selectedCollection?.name || "")}</Alert></DialogContent><DialogActions><Button disabled={deletingCollection} onClick={() => setCollectionDeleteOpen(false)}>{copy.cancel}</Button><Button color="error" variant="contained" disabled={deletingCollection || !selectedCollection} onClick={() => void deleteSelectedCollection()}>{deletingCollection ? <CircularProgress size={20} color="inherit" /> : copy.delete}</Button></DialogActions></Dialog>
-  <Snackbar open={Boolean(toast)} autoHideDuration={2200} onClose={() => setToast("")} message={toast} /></div>;
+  <Dialog open={collectionDeleteOpen} onClose={deletingCollection ? undefined : () => setCollectionDeleteOpen(false)} fullWidth maxWidth="xs"><DialogTitle>{copy.deleteCollection}</DialogTitle><DialogContent><Alert severity="warning">{copy.deleteCollectionConfirmation(selectedCollection?.name || "")}</Alert></DialogContent><DialogActions><Button disabled={deletingCollection} onClick={() => setCollectionDeleteOpen(false)}>{copy.cancel}</Button><Button color="error" variant="contained" disabled={deletingCollection || !selectedCollection} onClick={() => void deleteSelectedCollection()}>{deletingCollection ? <CircularProgress size={20} color="inherit" /> : copy.delete}</Button></DialogActions></Dialog></div>;
 }
 
 function SpellingSlots({ inputRef, word, hintIndexes, value, label, wrongFlash, correct, autoFilled, onChange, onSubmit, onForget }: { inputRef: RefObject<HTMLInputElement | null>; word: string; hintIndexes: number[]; value: string; label: string; wrongFlash: boolean; correct: boolean; autoFilled: boolean; onChange: (value: string) => void; onSubmit: () => void; onForget: () => void }) {
   const typedLetters = lettersOnly(value); const totalLetters = lettersOnly(word).length; const hinted = new Set(hintIndexes); const locked = correct || autoFilled; let letterIndex = 0;
   return <Stack spacing={1}><Typography variant="caption" color="text.secondary">{label}</Typography><Box sx={{ position: "relative", display: "flex", flexWrap: "wrap", justifyContent: "center", gap: ".08em", py: 1.5, cursor: locked ? "default" : "text", fontSize: 22 }}>
     {[...word].map((character, index) => { const isLetter = /[a-z]/i.test(character); if (!isLetter) return <Box component="span" aria-hidden key={index} sx={{ width: character === " " ? ".66em" : ".45em", overflow: "visible", whiteSpace: "pre", textAlign: "center", alignSelf: "end", color: correct ? "success.main" : character === " " ? "rgba(255,255,255,.45)" : "text.secondary", fontFamily: "monospace", fontSize: character === " " ? ".8em" : "1em", lineHeight: "36px" }}>{character === " " ? "␣" : character}</Box>; const currentLetter = letterIndex++; const isHinted = hinted.has(currentLetter); const entered = typedLetters[currentLetter] || ""; const wrongHint = isHinted && Boolean(entered) && entered !== character.toLocaleLowerCase(); const isCursor = !locked && currentLetter === typedLetters.length && typedLetters.length < totalLetters; const display = entered || (isHinted ? character : ""); return <Box key={index} sx={{ position: "relative", width: ".66em", height: 36, display: "grid", placeItems: "center", bgcolor: correct ? "rgba(46, 125, 50, .16)" : autoFilled ? "rgba(255, 193, 7, .28)" : "transparent", borderBottom: 2, borderColor: correct ? "success.main" : wrongFlash || wrongHint ? "error.main" : isHinted ? "primary.main" : "divider", color: correct ? "success.main" : wrongFlash || wrongHint ? "error.main" : isHinted ? "primary.main" : "text.primary", opacity: isHinted && !entered && !wrongFlash && !correct ? .45 : 1, animation: wrongFlash ? "wrongPulse .22s ease-in-out 3" : "none", "&::after": isCursor ? { content: "\"\"", position: "absolute", left: 0, right: 0, bottom: -2, height: 2, bgcolor: "primary.main", animation: "cursorBlink 1s steps(1,end) infinite" } : undefined, "@keyframes cursorBlink": { "0%,45%": { opacity: 1 }, "46%,100%": { opacity: 0 } }, "@keyframes wrongPulse": { "0%,100%": { opacity: 1 }, "50%": { opacity: .2 } }, fontFamily: "monospace", fontSize: "1em", fontWeight: 700 }}>{display}</Box>; })}
-    <Box component="input" ref={inputRef} autoFocus readOnly={locked} aria-label={label} value={value} maxLength={word.length} onChange={(event) => { if (!locked) onChange(wordInputOnly(event.currentTarget.value)); }} onKeyDown={(event) => { if (locked) { if (event.key === "Enter") { event.preventDefault(); onSubmit(); } return; } if (event.key === ";") { event.preventDefault(); onForget(); } else if (event.key === "Enter") { event.preventDefault(); onSubmit(); } }} sx={{ position: "absolute", inset: 0, width: "100%", opacity: 0, cursor: locked ? "default" : "text" }} />
+    <Box component="input" ref={inputRef} autoFocus readOnly={locked} aria-label={label} value={typedLetters} maxLength={totalLetters} onChange={(event) => { if (!locked) onChange(lettersOnly(event.currentTarget.value).slice(0, totalLetters)); }} onKeyDown={(event) => { if (locked) { if (event.key === "Enter") { event.preventDefault(); onSubmit(); } return; } if (event.key === ";") { event.preventDefault(); onForget(); } else if (event.key === "Enter") { event.preventDefault(); onSubmit(); } }} sx={{ position: "absolute", inset: 0, width: "100%", opacity: 0, cursor: locked ? "default" : "text" }} />
   </Box></Stack>;
 }

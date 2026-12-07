@@ -57,8 +57,10 @@ function VocabularyItemDialogContent({ open, locale, collections, initialCollect
   useEffect(() => {
     if (!open) { wasOpenRef.current = false; lookupRequestRef.current++; lookedUpWordRef.current = ""; return; }
     if (wasOpenRef.current) return;
-    wasOpenRef.current = true;
-    const timer = window.setTimeout(() => { setCollectionId(initialCollectionId || collections[0]?.collectionId || ""); setWord(""); setMeanings([emptyMeaning()]); setPhonetics([]); setPluralForms(""); setPastTense(""); setPastParticiple(""); setExample(""); setDefinition(""); setLookingUp(false); setSaving(false); setCollectionDialogOpen(false); pending.current = null; }, 0);
+    const timer = window.setTimeout(() => {
+      wasOpenRef.current = true;
+      setCollectionId(initialCollectionId || collections[0]?.collectionId || ""); setWord(""); setMeanings([emptyMeaning()]); setPhonetics([]); setPluralForms(""); setPastTense(""); setPastParticiple(""); setExample(""); setDefinition(""); setLookingUp(false); setSaving(false); setCollectionDialogOpen(false); pending.current = null;
+    }, 0);
     return () => window.clearTimeout(timer);
   }, [collections, initialCollectionId, open]);
 
@@ -79,6 +81,7 @@ function VocabularyItemDialogContent({ open, locale, collections, initialCollect
     if (!normalizedWord) return;
     const isCurrent = startOperation();
     const requestId = ++lookupRequestRef.current;
+    let needsMeaning = true;
     setLookingUp(true);
     try {
       let entry: DictionaryResult["entry"];
@@ -121,16 +124,23 @@ function VocabularyItemDialogContent({ open, locale, collections, initialCollect
         example: !firstExample && !example.trim(),
         definition: !firstDefinition && !definition.trim(),
       };
+      needsMeaning = missing.meanings;
       const properties: Record<string, unknown> = {};
       if (missing.meanings) properties.meanings = { type: "array", minItems: 1, maxItems: 3, items: { type: "object", properties: { partOfSpeech: { type: "string", enum: partsOfSpeech }, text: { type: "string" } }, required: ["partOfSpeech", "text"], additionalProperties: false } };
       if (missing.phonetics) properties.phonetics = { type: "array", minItems: 1, maxItems: 2, items: { type: "object", properties: { accent: { type: "string", enum: ["uk", "us", "other"] }, text: { type: "string", description: "IPA transcription with slashes" } }, required: ["accent", "text"], additionalProperties: false } };
       for (const field of ["pluralForms", "pastTense", "pastParticiple", "example", "definition"] as const) if (missing[field]) properties[field] = { type: "string" };
       const required = Object.keys(properties);
       if (!required.length) return;
-      const selected = getLlmModels().find(item => item.id && item.providerId && item.modelId.trim());
-      const provider = getLlmProfiles().find(item => item.id === selected?.providerId);
+      const profiles = getLlmProfiles();
+      if (!profiles.length) {
+        toast.info(zh ? "尚未配置 LLM 提供商。请在设置中添加提供商和模型，以自动补全词条。" : "No LLM provider is configured. Add a provider and model in Settings to complete entries automatically.");
+        return;
+      }
+      const providerIds = new Set(profiles.map(item => item.id));
+      const selected = getLlmModels().find(item => item.id && providerIds.has(item.providerId) && typeof item.modelId === "string" && item.modelId.trim());
+      const provider = profiles.find(item => item.id === selected?.providerId);
       if (!selected || !provider) {
-        toast.info(zh ? "词典信息不完整；可手动填写，或配置 LLM 自动补全。" : "Some dictionary details are missing. Enter them manually or configure an LLM to complete them.");
+        toast.info(zh ? "尚未配置可用的 LLM 模型。请在设置中为提供商添加模型。" : "No LLM model is linked to a provider. Add a model in Settings.");
         return;
       }
       let generated: GeneratedDetails | null = null;
@@ -140,13 +150,17 @@ function VocabularyItemDialogContent({ open, locale, collections, initialCollect
         systemPrompt: "Complete only the requested missing fields for this English vocabulary entry. Use common, accurate forms. Give separate past tense and past participle forms. Keep meanings to the headword itself, not phrases or idioms. Do not change dictionary supplied content. Call complete_vocabulary with every requested field.",
         maxTokens: 800, temperature: .1, isComplete: () => generated !== null, incompletePrompt: "Call complete_vocabulary with every requested field now.", maxIncompleteRetries: 1,
         tools: [{ name: "complete_vocabulary", description: "Provide only the missing vocabulary details", parameters: { type: "object", properties, required, additionalProperties: false }, execute: args => { generated = args as GeneratedDetails; return { accepted: true }; } }],
-      })) { if (event.type === "done") break; }
+      })) {
+        if (event.type === "done" || (event.type === "tool_execution_result" && generated)) break;
+      }
       if (!isCurrent() || requestId !== lookupRequestRef.current) return;
       if (!generated) throw new Error("Incomplete vocabulary details");
       const details = generated as GeneratedDetails;
-      if (missing.meanings && Array.isArray(details.meanings)) {
-        const completedMeanings = details.meanings.filter(item => item && partsOfSpeech.includes(item.partOfSpeech) && typeof item.text === "string" && item.text.trim()).slice(0, 3).map(item => ({ partOfSpeech: item.partOfSpeech, text: item.text.trim() }));
-        if (completedMeanings.length) setMeanings(current => current.some(item => item.text.trim()) ? current : completedMeanings);
+      if (missing.meanings) {
+        const completedMeanings = (Array.isArray(details.meanings) ? details.meanings : []).filter(item => item && partsOfSpeech.includes(item.partOfSpeech) && typeof item.text === "string" && item.text.trim()).slice(0, 3).map(item => ({ partOfSpeech: item.partOfSpeech, text: item.text.trim() }));
+        if (!completedMeanings.length) throw new Error("Missing generated meanings");
+        setMeanings(current => current.some(item => item.text.trim()) ? current : completedMeanings);
+        needsMeaning = false;
       }
       if (missing.phonetics && Array.isArray(details.phonetics)) {
         const completedPhonetics = details.phonetics.filter(item => item && ["uk", "us", "other"].includes(item.accent) && typeof item.text === "string" && item.text.trim()).slice(0, 2).map(item => ({ accent: item.accent, text: item.text.trim() }));
@@ -158,7 +172,7 @@ function VocabularyItemDialogContent({ open, locale, collections, initialCollect
       if (missing.example && typeof details.example === "string") setExample(current => current || details.example!.trim());
       if (missing.definition && typeof details.definition === "string") setDefinition(current => current || details.definition!.trim());
     } catch {
-      if (isCurrent() && requestId === lookupRequestRef.current) toast.error(zh ? "词典查询或补全失败；可手动填写缺失信息。" : "Dictionary lookup or completion failed. Enter any missing details manually.");
+      if (needsMeaning && isCurrent() && requestId === lookupRequestRef.current) toast.error(zh ? "未能补全中文释义，请至少手动填写一条。" : "Unable to fill in a Chinese meaning. Enter at least one manually.");
     } finally { if (isCurrent() && requestId === lookupRequestRef.current) setLookingUp(false); }
   }
 
@@ -182,7 +196,7 @@ function VocabularyItemDialogContent({ open, locale, collections, initialCollect
       <Autocomplete options={[...collections, { collectionId: "__new__", name: zh ? "+ 新建收藏夹" : "+ New collection", items: [] }]} value={collections.find(item => item.collectionId === collectionId) || null} getOptionLabel={item => item.name} isOptionEqualToValue={(a, b) => a.collectionId === b.collectionId} onChange={(_event, value) => { if (value?.collectionId === "__new__") setCollectionDialogOpen(true); else setCollectionId(value?.collectionId || ""); }} renderInput={params => <TextField {...params} label={zh ? "收藏夹" : "Collection"} required slotProps={{ ...params.slotProps, htmlInput: { ...params.slotProps.htmlInput, readOnly: true, sx: { userSelect: "none", cursor: "pointer" } } }} />} />
       <TextField autoFocus fullWidth label={zh ? "单词原形" : "Base word"} value={word} onChange={event => changeWord(event.target.value)} required slotProps={{ htmlInput: { maxLength: 100 } }} />
       <Box><Stack direction={{ xs: "column", sm: "row" }} sx={{ alignItems: { sm: "center" }, justifyContent: "space-between", gap: 1, mb: 1 }}><Typography sx={{ fontWeight: 700 }}>{zh ? "中文释义" : "Chinese meanings"}</Typography><Stack direction="row" spacing={.5} sx={{ flexWrap: "wrap", justifyContent: "flex-end" }}><Button size="small" disabled={lookingUp || !word.trim()} startIcon={lookingUp ? <CircularProgress size={15} /> : undefined} onClick={() => void lookUpWord()}>{lookingUp ? (zh ? "正在补全…" : "Completing…") : (zh ? "查询词典" : "Look up word")}</Button><Button size="small" startIcon={<AddRoundedIcon />} onClick={() => setMeanings(current => [...current, emptyMeaning()])}>{zh ? "添加义项" : "Add meaning"}</Button></Stack></Stack>
-        <Stack spacing={1}>{meanings.map((meaning, index) => <Stack key={index} direction="row" spacing={1}><TextField select label={zh ? "词性" : "Part of speech"} value={meaning.partOfSpeech} onChange={event => updateMeaning(index, { partOfSpeech: event.target.value as DrillPartOfSpeech })} sx={{ width: 130 }}>{partsOfSpeech.map(part => <MenuItem key={part} value={part}>{part}</MenuItem>)}</TextField><TextField fullWidth label={zh ? `释义 ${index + 1}` : `Meaning ${index + 1}`} value={meaning.text} onChange={event => updateMeaning(index, { text: event.target.value })} /><IconButton aria-label={zh ? "删除义项" : "Remove meaning"} disabled={meanings.length === 1} onClick={() => setMeanings(current => current.filter((_item, itemIndex) => itemIndex !== index))}><DeleteOutlineRoundedIcon /></IconButton></Stack>)}</Stack>
+        <Stack spacing={1}>{meanings.map((meaning, index) => <Stack key={index} direction="row" spacing={1}><TextField select label={zh ? "词性" : "Part of speech"} value={meaning.partOfSpeech} onChange={event => updateMeaning(index, { partOfSpeech: event.target.value as DrillPartOfSpeech })} sx={{ width: 136, flexShrink: 0 }}>{partsOfSpeech.map(part => <MenuItem key={part} value={part}>{part}</MenuItem>)}</TextField><TextField fullWidth label={zh ? `释义 ${index + 1}` : `Meaning ${index + 1}`} value={meaning.text} onChange={event => updateMeaning(index, { text: event.target.value })} /><IconButton aria-label={zh ? "删除义项" : "Remove meaning"} disabled={meanings.length === 1} onClick={() => setMeanings(current => current.filter((_item, itemIndex) => itemIndex !== index))}><DeleteOutlineRoundedIcon /></IconButton></Stack>)}</Stack>
       </Box>
       <Accordion><AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}><Typography sx={{ fontWeight: 700 }}>{zh ? "更多词条信息（可选）" : "More entry details (optional)"}</Typography></AccordionSummary><AccordionDetails><Stack spacing={2}>
         <Box><Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", mb: 1 }}><Typography sx={{ fontWeight: 700 }}>{zh ? "音标" : "Phonetics"}</Typography><Button size="small" startIcon={<AddRoundedIcon />} onClick={() => setPhonetics(current => [...current, { accent: "other", text: "" }])}>{zh ? "添加音标" : "Add phonetic"}</Button></Stack><Stack spacing={1}>{phonetics.length ? phonetics.map((phonetic, index) => <Stack key={index} direction="row" spacing={1}><TextField select label={zh ? "类型" : "Type"} value={phonetic.accent} onChange={event => updatePhonetic(index, { accent: event.target.value as VocabularyPhonetic["accent"] })} sx={{ width: 130 }}><MenuItem value="other">{zh ? "默认" : "Default"}</MenuItem><MenuItem value="uk">{zh ? "英式" : "UK"}</MenuItem><MenuItem value="us">{zh ? "美式" : "US"}</MenuItem></TextField><TextField fullWidth label={zh ? `音标 ${index + 1}` : `Phonetic ${index + 1}`} value={phonetic.text} onChange={event => updatePhonetic(index, { text: event.target.value })} /><IconButton aria-label={zh ? "删除音标" : "Remove phonetic"} onClick={() => setPhonetics(current => current.filter((_item, itemIndex) => itemIndex !== index))}><DeleteOutlineRoundedIcon /></IconButton></Stack>) : <Typography variant="body2" color="text.secondary">{zh ? "暂无音标，可手动添加或查询词典。" : "No phonetic yet; add one or look up the word."}</Typography>}</Stack></Box>
