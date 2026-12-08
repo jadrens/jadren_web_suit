@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import BackToEnglishLearner from "../BackToEnglishLearner";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Autocomplete, Box, Button, Card, CardContent, Chip, CircularProgress,
@@ -173,6 +174,7 @@ export function DictionaryLookup({ initialWord = "", embedded = false }: { initi
   return <>
     <Box component={embedded ? "div" : "main"} className={embedded ? undefined : "page-below-navbar"} sx={{ flex: 1, px: embedded ? 0 : 3, py: embedded ? 0 : { xs: 5, md: 8 } }}>
       <Box sx={{ width: "100%", maxWidth: 900, mx: "auto" }}>
+        {!embedded && <BackToEnglishLearner sx={{ mb: 2 }} />}
         <Box component="form" onSubmit={submit} sx={{ mb: 4 }}>
           <Box sx={{ display: "flex", gap: 1 }}>
           <Autocomplete<Suggestion, false, false, true>
