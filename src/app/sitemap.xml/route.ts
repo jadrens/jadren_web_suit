@@ -24,6 +24,7 @@ const STATIC_PATHS = [
   "/tools/english-learner/grammar-checker",
   "/tools/english-learner/sentence-practice",
   "/tools/english-learner/vocabulary-practice",
+  "/tools/english-learner/knowledge-points",
   "/tools/hanzi",
   "/tools/ip",
   "/tools/latex",
