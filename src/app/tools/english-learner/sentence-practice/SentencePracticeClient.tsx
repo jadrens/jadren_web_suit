@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import BackToEnglishLearner from "../BackToEnglishLearner";
 import { Alert, Autocomplete, Box, Button, Card, CardContent, CircularProgress, Divider, Stack, TextField, Typography } from "@mui/material";
 import LoginRoundedIcon from "@mui/icons-material/LoginRounded";
 import SchoolRoundedIcon from "@mui/icons-material/SchoolRounded";
@@ -106,7 +107,7 @@ function SentencePracticeContent() {
   if (user?.status !== 1) return <Gate title={copy.title} message={copy.verify} action={copy.signIn} href="/verify-email" />;
   if (!models.length || !provider) return <Gate title={copy.title} message={copy.llm} action={copy.settings} href={settingsUrl} />;
 
-  return <div className="page-below-navbar flex flex-col"><Box component="main" sx={{ flex: 1, px: { xs: 2, md: 3 }, py: 5 }}><Box sx={{ maxWidth: 760, mx: "auto" }}>
+  return <div className="page-below-navbar flex flex-col"><Box component="main" sx={{ flex: 1, px: { xs: 2, md: 3 }, py: 5 }}><Box sx={{ maxWidth: 760, mx: "auto" }}><BackToEnglishLearner sx={{ mb: 2 }} />
     {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
     <Card variant="outlined" sx={{ borderRadius: 3 }}><CardContent><Stack spacing={2}>{loading ? <Box sx={{ display: "grid", placeItems: "center", py: 6 }}><CircularProgress /></Box> : <><Autocomplete size="small" options={[...collections, { collectionId: "__new__", name: copy.newCollection }]} value={selectedCollection} getOptionLabel={(item) => item.name} isOptionEqualToValue={(a, b) => a.collectionId === b.collectionId} onChange={(_e, value) => { setExercise(null); setGrade(null); if (value?.collectionId === "__new__") setCollectionDialogOpen(true); else setCollectionId(value?.collectionId || ""); }} renderInput={(params) => <TextField {...params} label={copy.collection} slotProps={{ ...params.slotProps, htmlInput: { ...params.slotProps.htmlInput, readOnly: true, sx: { cursor: "pointer" } } }} />} />{!collections.length ? <Alert severity="info">{copy.noCollections}</Alert> : !practiceUsages.length ? <Alert severity="info" action={<Button component={Link} href="/user-data">{copy.manage}</Button>}>{copy.empty}</Alert> : <><Autocomplete size="small" options={models} value={selected} disableClearable getOptionLabel={(item) => item.name || item.modelId} isOptionEqualToValue={(a, b) => a.id === b.id} onChange={(_e, value) => setModelId(value.id)} renderInput={(params) => <TextField {...params} label={copy.model} />} /><Button variant="contained" size="large" onClick={() => void generateExercise()} disabled={busy}>{busy && !exercise ? copy.generating : copy.generate}</Button></>}</>}
         {exercise && <><Divider /><Typography variant="h4" color="primary" sx={{ fontWeight: 800 }}>{exercise.word}</Typography><Alert severity="info">{exercise.instruction}</Alert><TextField multiline minRows={4} label={copy.answer} value={answer} onChange={(e) => setAnswer(e.target.value)} /><Button variant="contained" onClick={() => void gradeAnswer()} disabled={busy || !answer.trim()}>{busy ? copy.checking : copy.submit}</Button></>}

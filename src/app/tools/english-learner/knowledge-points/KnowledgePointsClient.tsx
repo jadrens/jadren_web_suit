@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import BackToEnglishLearner from "../BackToEnglishLearner";
 import {
   Accordion, AccordionDetails, AccordionSummary, Box, Button, Card, CardContent, Dialog,
   DialogActions, DialogContent, DialogTitle, MenuItem, Stack, Tab, Tabs, TextField, Typography,
@@ -240,6 +241,7 @@ export default function KnowledgePointsClient() {
   return <div className="page-below-navbar flex flex-col">
     <Box component="main" sx={{ flex: 1, px: { xs: 2, sm: 3 }, py: { xs: 3, sm: 5 } }}>
       <Stack spacing={3} sx={{ maxWidth: 860, mx: "auto" }}>
+        <BackToEnglishLearner sx={{ alignSelf: "flex-start", mb: -1.5 }} />
         <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ alignItems: { sm: "center" }, justifyContent: "space-between" }}>
           <Typography component="h1" variant="h4" sx={{ fontWeight: 750 }}>{copy.title}</Typography>
           {models.length > 0 && <TextField select size="small" label={copy.model} value={modelId} disabled={working}

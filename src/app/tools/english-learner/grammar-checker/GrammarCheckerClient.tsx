@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import BackToEnglishLearner from "../BackToEnglishLearner";
 import { Alert, Autocomplete, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControl, FormControlLabel, InputLabel, LinearProgress, MenuItem, Select, Stack, Switch, TextField, Typography } from "@mui/material";
 import SettingsRoundedIcon from "@mui/icons-material/SettingsRounded";
 import PsychologyRoundedIcon from "@mui/icons-material/PsychologyRounded";
@@ -142,6 +143,7 @@ export default function GrammarCheckerClient() {
 
   const renderedMarkup = useMemo(() => marked ? parseGrammarMarkup(marked) : [], [marked]);
   return <div className="page-below-navbar flex flex-col"><Box component="main" sx={{ flex: 1, px: { xs: 2, sm: 3 }, py: { xs: 3, sm: 5 } }}><Box sx={{ maxWidth: 1080, mx: "auto" }}>
+    <BackToEnglishLearner sx={{ mb: 2 }} />
     {models.length === 0 && <Alert severity="warning" action={<Button component={Link} href={settingsUrl} startIcon={<SettingsRoundedIcon />}>{copy.openSettings}</Button>} sx={{ mb: 2 }}>{copy.noModel}</Alert>}
     <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 2 }}>
       <Card variant="outlined" sx={{ borderRadius: 3 }}><CardContent sx={{ p: 2.5 }}><Stack spacing={2}>
