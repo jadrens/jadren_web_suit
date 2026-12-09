@@ -24,7 +24,7 @@ export type ContactConfigItem = ContactEntry;
 
 export const CONTACT_CONFIG: Record<string, ContactConfigItem> = {
   github: {
-    enabled: true,
+    enabled: false,
     name: "GitHub",
     icon: "github",
     url: "https://github.com/jadrens",
