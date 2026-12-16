@@ -16,6 +16,7 @@ export function isSafeAccountReturn(value: string | undefined) {
     return (
       (url.protocol === "https:" || url.protocol === "http:") &&
       [
+        "calico.moe",
         "jadren.me",
         "jadren.cn",
         "jadren.debug",

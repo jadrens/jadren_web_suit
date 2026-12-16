@@ -9,7 +9,7 @@
 # Usage: install-release.sh <extracted-release-dir>
 # Environment:
 #   DEPLOY_PATH   live directory, e.g. /home/dragonren/service/web/jadren_web_suit
-#   SITE_HOST     Host header for the health check (jadren.me / jadren.cn)
+#   SITE_HOST     Host header for the health check (calico.moe / jadren.cn)
 #   BUN_VERSION        Bun version to run, e.g. 1.4.0
 #   BUN_SHA256         sha256 of bun-linux-x64.zip for BUN_VERSION
 #   BUN_SHA256_ARM64   sha256 of bun-linux-aarch64.zip for BUN_VERSION (required on arm64)
