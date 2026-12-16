@@ -5,14 +5,18 @@ import BackToEnglishLearner from "../BackToEnglishLearner";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Autocomplete, Box, Button, Card, CardContent, Chip, CircularProgress,
+  Dialog, DialogActions, DialogContent, DialogTitle,
   Divider, IconButton, InputAdornment, Stack, TextField, Tooltip, Typography,
 } from "@mui/material";
+import BookmarkAddRoundedIcon from "@mui/icons-material/BookmarkAddRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import MicRoundedIcon from "@mui/icons-material/MicRounded";
 import StopCircleRoundedIcon from "@mui/icons-material/StopCircleRounded";
+import CollectionDialog from "@components/vocabulary/CollectionDialog";
 import Footer from "@components/ui/layout/Footer";
 import { toast } from "@components/ui/feedback/toast";
-import { ApiError, dictionaryApi } from "@lib/client-api";
+import { ApiError, dictionaryApi, vocabularyDrillApi, type DrillMeaning, type DrillPartOfSpeech, type VocabularyCollection, type VocabularyPhonetic } from "@lib/client-api";
+import { useAuth } from "@lib/client-api/use-auth";
 import { useI18n } from "@lib/i18n/app";
 import { useDocumentTitle } from "@hooks/app/useDocumentTitle";
 
@@ -64,6 +68,12 @@ const POS_COLORS: Record<string, "primary" | "secondary" | "success" | "info" | 
   exclamation: "error",
   determiner: "info",
   abbreviation: "default",
+};
+
+const DICTIONARY_POS_MAP: Record<string, DrillPartOfSpeech> = {
+  noun: "n", verb: "v", adjective: "adj", adverb: "adv",
+  preposition: "prep", conjunction: "conj", pronoun: "pron",
+  exclamation: "int", interjection: "int", number: "num", numeral: "num", article: "art",
 };
 
 function labelChipColor(key: string): "primary" | "secondary" | "success" | "info" | "warning" | "default" {
@@ -133,7 +143,10 @@ function SenseView({
 
 export function DictionaryLookup({ initialWord = "", embedded = false }: { initialWord?: string; embedded?: boolean }) {
   const { t, locale } = useI18n();
+  const zh = locale === "zh";
   const copy = t.tools.dictionary;
+  const { status, user } = useAuth();
+  const canBookmark = status === "authenticated" && user?.status === 1;
   const [input, setInput] = useState(initialWord);
   const direction = directionFor(input);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
@@ -143,6 +156,85 @@ export function DictionaryLookup({ initialWord = "", embedded = false }: { initi
   const initialLookupRef = useRef(false);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const [listening, setListening] = useState(false);
+  const [collections, setCollections] = useState<VocabularyCollection[]>([]);
+  const [collectionId, setCollectionId] = useState("");
+  const [bookmarkOpen, setBookmarkOpen] = useState(false);
+  const [collectionDialogOpen, setCollectionDialogOpen] = useState(false);
+  const [loadingCollections, setLoadingCollections] = useState(false);
+  const [savingBookmark, setSavingBookmark] = useState(false);
+  const loadedAccountRef = useRef<string | null>(null);
+  const activeRef = useRef(true);
+
+  useEffect(() => {
+    activeRef.current = true;
+    return () => { activeRef.current = false; };
+  }, []);
+
+  const openBookmarkDialog = async () => {
+    if (!canBookmark || !result) return;
+    setBookmarkOpen(true);
+    const accountId = user?.userId || null;
+    if (loadedAccountRef.current === accountId && collections.length > 0) return;
+    setLoadingCollections(true);
+    try {
+      const data = await vocabularyDrillApi.userData();
+      if (!activeRef.current) return;
+      loadedAccountRef.current = accountId;
+      setCollections(data.collections);
+      setCollectionId(current => data.collections.some(item => item.collectionId === current) ? current : (data.collections[0]?.collectionId || ""));
+    } catch {
+      if (activeRef.current) toast.error(zh ? "无法加载收藏夹。" : "Unable to load collections.");
+    } finally {
+      if (activeRef.current) setLoadingCollections(false);
+    }
+  };
+
+  const saveBookmark = async () => {
+    if (!result || !collectionId || savingBookmark) return;
+    const entry = result.entry;
+    const word = cleanDisplayWord(entry.display_word || entry.word).trim();
+    if (!word) return;
+    const phonetics: VocabularyPhonetic[] = [
+      ...(entry.pronunciation?.br?.trim() ? [{ accent: "uk" as const, text: entry.pronunciation.br.trim() }] : []),
+      ...(entry.pronunciation?.us?.trim() ? [{ accent: "us" as const, text: entry.pronunciation.us.trim() }] : []),
+    ];
+    const seenParts = new Set<DrillPartOfSpeech>();
+    const meanings: DrillMeaning[] = (entry.senses || []).flatMap(sense => {
+      const text = (sense.definition_zh?.trim() || sense.definition_en?.trim() || "");
+      const partOfSpeech = DICTIONARY_POS_MAP[sense.pos?.toLowerCase() || ""] || "other";
+      if (!text || seenParts.has(partOfSpeech)) return [];
+      seenParts.add(partOfSpeech);
+      return [{ partOfSpeech, text }];
+    }).slice(0, 3);
+    if (!meanings.length) meanings.push({ partOfSpeech: "other", text: word });
+    const definition = (entry.senses || []).find(sense => sense.definition_en?.trim())?.definition_en?.trim() || "";
+    const example = (entry.senses || []).flatMap(sense => sense.examples || []).find(item => item.en?.trim())?.en?.trim() || "";
+    setSavingBookmark(true);
+    try {
+      const { saved, item } = await vocabularyDrillApi.addItem({
+        collectionId,
+        dataset: "custom",
+        word,
+        phonetic: phonetics[0]?.text || "",
+        phonetics,
+        meanings,
+        example,
+        definition,
+      });
+      if (!activeRef.current) return;
+      if (!saved || !item) throw new Error("Word was not saved");
+      setCollections(current => current.map(collection => {
+        if (collection.collectionId !== collectionId || collection.items.some(existing => existing.dataset === item.dataset && existing.sourceWordId === item.sourceWordId)) return collection;
+        return { ...collection, items: [...collection.items, item] };
+      }));
+      setBookmarkOpen(false);
+      toast.success(zh ? `已将 “${word}” 加入收藏夹` : `Saved "${word}" to collection`);
+    } catch {
+      if (activeRef.current) toast.error(zh ? "加入收藏夹失败，词条可能已存在。" : "Unable to bookmark word; it may already exist.");
+    } finally {
+      if (activeRef.current) setSavingBookmark(false);
+    }
+  };
 
   useEffect(() => {
     const query = input.trim();
@@ -250,7 +342,7 @@ export function DictionaryLookup({ initialWord = "", embedded = false }: { initi
             />}
           />
           <Tooltip title={listening ? copy.stopDictation : copy.dictate}><IconButton type="button" color={listening ? "error" : "default"} aria-label={listening ? copy.stopDictation : copy.dictate} aria-pressed={listening} onClick={toggleDictation} sx={{ width: embedded ? 40 : 52, height: embedded ? 40 : 52, border: 1, borderColor: listening ? "error.main" : "divider", borderRadius: 1.5 }}>{listening ? <StopCircleRoundedIcon fontSize={embedded ? "small" : "medium"} /> : <MicRoundedIcon fontSize={embedded ? "small" : "medium"} />}</IconButton></Tooltip>
-          <Button type="submit" variant="contained" size={embedded ? "medium" : "large"} disabled={loading || !input.trim()} sx={{ minWidth: { xs: embedded ? 44 : 52, sm: embedded ? 96 : 112 }, height: embedded ? 40 : undefined, px: { xs: 1.5, sm: 2.5 }, borderRadius: 1.5 }}>
+          <Button type="submit" variant="contained" size={embedded ? "medium" : "large"} disabled={loading || !input.trim()} sx={{ minWidth: { xs: embedded ? 44 : 52, sm: embedded ? 96 : 112 }, height: embedded ? 40 : undefined, px: { xs: 1.5, sm: 2.5 }, borderRadius: 1.5, whiteSpace: "nowrap", flexShrink: 0 }}>
             {loading ? <CircularProgress size={20} color="inherit" /> : <><SearchRoundedIcon sx={{ display: { sm: "none" } }} /><Box component="span" sx={{ display: { xs: "none", sm: "inline" } }}>{copy.search}</Box></>}
           </Button>
           </Box>
@@ -267,7 +359,7 @@ export function DictionaryLookup({ initialWord = "", embedded = false }: { initi
                 <Typography variant="h3" component="h1" sx={{ fontWeight: 800, letterSpacing: "-0.02em", lineHeight: 1.15, overflowWrap: "anywhere" }}>{cleanDisplayWord(result.entry.display_word || result.entry.word)}</Typography>
                 {result.isAlias && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{copy.alias}: {result.query}</Typography>}
               </Box>
-              {(result.entry.pronunciation?.br || result.entry.pronunciation?.us) && <Stack direction="row" spacing={1.25} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
+              <Stack direction="row" spacing={1.25} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
                 {result.entry.pronunciation?.br && <Stack direction="row" spacing={1} sx={{ alignItems: "center", px: 1.25, py: 0.65, borderRadius: 2, border: 1, borderColor: "divider", bgcolor: "action.hover" }}>
                   <Box component="span" sx={{ minWidth: 28, px: 0.7, py: 0.2, borderRadius: 1, bgcolor: "primary.main", color: "primary.contrastText", fontSize: 11, lineHeight: 1.4, fontWeight: 800, letterSpacing: "0.06em", textAlign: "center", textTransform: "uppercase" }}>UK</Box>
                   <Typography component="span" sx={{ fontFamily: 'var(--font-inter), "MiSans", "Noto Sans", sans-serif', fontSize: "0.98rem", fontWeight: 500, letterSpacing: "0.02em" }}>{result.entry.pronunciation.br}</Typography>
@@ -276,7 +368,21 @@ export function DictionaryLookup({ initialWord = "", embedded = false }: { initi
                   <Box component="span" sx={{ minWidth: 28, px: 0.7, py: 0.2, borderRadius: 1, bgcolor: "secondary.main", color: "secondary.contrastText", fontSize: 11, lineHeight: 1.4, fontWeight: 800, letterSpacing: "0.06em", textAlign: "center", textTransform: "uppercase" }}>US</Box>
                   <Typography component="span" sx={{ fontFamily: 'var(--font-inter), "MiSans", "Noto Sans", sans-serif', fontSize: "0.98rem", fontWeight: 500, letterSpacing: "0.02em" }}>{result.entry.pronunciation.us}</Typography>
                 </Stack>}
-              </Stack>}
+                <Tooltip title={zh ? (canBookmark ? "加入收藏夹" : "登录后可加入收藏夹") : (canBookmark ? "Add to collection" : "Sign in to bookmark")}>
+                  <span>
+                    <IconButton
+                      size="small"
+                      color="primary"
+                      aria-label={zh ? "加入收藏夹" : "Add to collection"}
+                      disabled={!canBookmark}
+                      onClick={() => void openBookmarkDialog()}
+                      sx={{ width: 38, height: 38, border: 1, borderColor: "divider", borderRadius: 2, bgcolor: "action.hover" }}
+                    >
+                      <BookmarkAddRoundedIcon fontSize="small" />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+              </Stack>
             </Stack>
             {Object.entries(result.entry.labels || {}).filter(([, value]) => Boolean(value)).length > 0 && <Stack direction="row" spacing={0.75} useFlexGap sx={{ mt: 2, flexWrap: "wrap" }}>
               {Object.entries(result.entry.labels || {}).filter(([, value]) => Boolean(value)).map(([key, value]) => <Chip key={key} size="small" variant="outlined" color={labelChipColor(key)} label={value === true ? key.toUpperCase() : `${key.toUpperCase()} ${String(value)}`} sx={{ height: 24, fontSize: "0.72rem", fontWeight: 750, letterSpacing: "0.04em", borderRadius: 1.5 }} />)}
@@ -317,6 +423,61 @@ export function DictionaryLookup({ initialWord = "", embedded = false }: { initi
       </Box>
     </Box>
     {!embedded && <Footer />}
+    <Dialog open={bookmarkOpen} onClose={savingBookmark ? undefined : () => setBookmarkOpen(false)} fullWidth maxWidth="xs">
+      <DialogTitle>{zh ? "加入收藏夹" : "Add to collection"}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ pt: 1 }}>
+          {loadingCollections ? (
+            <Box sx={{ display: "grid", placeItems: "center", py: 2 }}><CircularProgress size={24} /></Box>
+          ) : (
+            <Autocomplete
+              options={[...collections, { collectionId: "__new__", name: zh ? "+ 新建收藏夹" : "+ New collection", items: [] }]}
+              value={collections.find(item => item.collectionId === collectionId) || null}
+              getOptionLabel={item => item.name}
+              isOptionEqualToValue={(a, b) => a.collectionId === b.collectionId}
+              onChange={(_event, value) => {
+                if (value?.collectionId === "__new__") {
+                  setBookmarkOpen(false);
+                  setCollectionDialogOpen(true);
+                } else {
+                  setCollectionId(value?.collectionId || "");
+                }
+              }}
+              renderInput={params => (
+                <TextField
+                  {...params}
+                  label={zh ? "选择收藏夹" : "Choose collection"}
+                  slotProps={{
+                    ...params.slotProps,
+                    htmlInput: { ...params.slotProps.htmlInput, readOnly: true, sx: { userSelect: "none", cursor: "pointer" } },
+                  }}
+                />
+              )}
+            />
+          )}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button disabled={savingBookmark} onClick={() => setBookmarkOpen(false)}>{zh ? "取消" : "Cancel"}</Button>
+        <Button
+          variant="contained"
+          disabled={savingBookmark || loadingCollections || !collections.some(item => item.collectionId === collectionId)}
+          onClick={() => void saveBookmark()}
+        >
+          {savingBookmark ? <CircularProgress size={18} color="inherit" /> : (zh ? "收藏" : "Bookmark")}
+        </Button>
+      </DialogActions>
+    </Dialog>
+    <CollectionDialog
+      open={collectionDialogOpen}
+      locale={locale}
+      onClose={() => { setCollectionDialogOpen(false); setBookmarkOpen(true); }}
+      onCreated={collection => {
+        setCollections(current => [...current, collection]);
+        setCollectionId(collection.collectionId);
+        setBookmarkOpen(true);
+      }}
+    />
   </>;
 }
 
