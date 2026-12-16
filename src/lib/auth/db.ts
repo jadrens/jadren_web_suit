@@ -20,7 +20,9 @@ function createSql() {
   const tls =
     sslMode === "false"
       ? false
-      : { rejectUnauthorized: !disableVerify };
+      : disableVerify
+        ? { rejectUnauthorized: false }
+        : true;
 
   return new SQL({
     ...(connectionString
