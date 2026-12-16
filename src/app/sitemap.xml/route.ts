@@ -3,6 +3,8 @@ import { documentation } from "@lib/publishing/docs";
 import SITE_CONFIG from "@config/app/config";
 import { getAllPostMetas, Locale } from "@lib/publishing/posts";
 
+export const dynamic = "force-dynamic";
+
 const STATIC_PATHS = [
   "/",
   "/about",
