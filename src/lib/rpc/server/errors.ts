@@ -23,10 +23,7 @@ export function internalFailure(error: unknown) {
 }
 
 export function isUniqueViolation(error: unknown) {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    error.code === "23505"
-  );
+  if (typeof error !== "object" || error === null) return false;
+  const err = error as { code?: unknown; errno?: unknown };
+  return err.errno === "23505" || err.code === "23505";
 }

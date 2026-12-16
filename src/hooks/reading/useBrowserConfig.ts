@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 
 const STORAGE_PREFIX = "drablog";
 
@@ -14,35 +14,40 @@ export function useBrowserConfig<T>(
   defaultValue: T,
 ): [T, (value: T | ((prev: T) => T)) => void] {
   const storageKey = `${STORAGE_PREFIX}:${key}`;
+  const [value, setValue] = useState<T>(defaultValue);
+  const dirtyRef = useRef(false);
 
-  const [value, setValue] = useState<T>(() => {
-    if (typeof window === "undefined") return defaultValue;
-    try {
-      const stored = localStorage.getItem(storageKey);
-      if (stored !== null) return JSON.parse(stored) as T;
-    } catch {
-      // corrupted value — fall through
-    }
-    return defaultValue;
-  });
-
-  // Persist to localStorage whenever value changes
+  // Read persisted value after mount so SSR and initial hydration always agree.
   useEffect(() => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(value));
-    } catch {
-      // quota exceeded or private browsing — silently ignore
-    }
-  }, [storageKey, value]);
+    dirtyRef.current = false;
+    const timer = setTimeout(() => {
+      if (dirtyRef.current) return;
+      try {
+        const stored = localStorage.getItem(storageKey);
+        if (stored !== null) {
+          setValue(JSON.parse(stored) as T);
+        }
+      } catch {
+        // corrupted value — fall through
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [storageKey]);
 
   const setPersistedValue = useCallback(
     (next: T | ((prev: T) => T)) => {
+      dirtyRef.current = true;
       setValue((prev) => {
         const resolved = typeof next === "function" ? (next as (prev: T) => T)(prev) : next;
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(resolved));
+        } catch {
+          // quota exceeded or private browsing — silently ignore
+        }
         return resolved;
       });
     },
-    [],
+    [storageKey],
   );
 
   return [value, setPersistedValue];

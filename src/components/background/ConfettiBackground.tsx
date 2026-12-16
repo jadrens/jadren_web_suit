@@ -143,9 +143,37 @@ export default function ConfettiBackground() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    const Engine = Matter.Engine.create({ gravity: { x: 0, y: 0 } });
+    const { World, Bodies, Body, Events, Runner, Composite } = Matter;
+
+    const wallThickness = 200;
+    let walls: MatterJS.Body[] = [];
+
+    const updateWalls = (w: number, h: number) => {
+      if (walls.length > 0) {
+        World.remove(Engine.world, walls);
+      }
+      walls = [
+        Bodies.rectangle(w / 2, -wallThickness / 2, w, wallThickness, { isStatic: true, restitution: 0.8 }),
+        Bodies.rectangle(w / 2, h + wallThickness / 2, w, wallThickness, { isStatic: true, restitution: 0.8 }),
+        Bodies.rectangle(-wallThickness / 2, h / 2, wallThickness, h, { isStatic: true, restitution: 0.8 }),
+        Bodies.rectangle(w + wallThickness / 2, h / 2, wallThickness, h, { isStatic: true, restitution: 0.8 }),
+      ];
+      World.add(Engine.world, walls);
+    };
+
     const resize = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
+      updateWalls(canvas.width, canvas.height);
+      Composite.allBodies(Engine.world).forEach((body: MatterJS.Body) => {
+        if (body.isStatic) return;
+        const clampedX = Math.min(Math.max(body.position.x, 0), canvas.width);
+        const clampedY = Math.min(Math.max(body.position.y, 0), canvas.height);
+        if (clampedX !== body.position.x || clampedY !== body.position.y) {
+          Body.setPosition(body, { x: clampedX, y: clampedY });
+        }
+      });
     };
     resize();
     window.addEventListener("resize", resize);
@@ -157,22 +185,10 @@ export default function ConfettiBackground() {
       mouseRef.current.active = false;
     };
     window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseleave", handleMouseLeave);
-
-    const Engine = Matter.Engine.create({ gravity: { x: 0, y: 0 } });
-    const { World, Bodies, Body, Events, Runner, Composite } = Matter;
+    document.addEventListener("mouseleave", handleMouseLeave);
 
     const width = canvas.width;
     const height = canvas.height;
-    const wallThickness = 200;
-
-    const walls = [
-      Bodies.rectangle(width / 2, -wallThickness / 2, width, wallThickness, { isStatic: true, restitution: 0.8 }),
-      Bodies.rectangle(width / 2, height + wallThickness / 2, width, wallThickness, { isStatic: true, restitution: 0.8 }),
-      Bodies.rectangle(-wallThickness / 2, height / 2, wallThickness, height, { isStatic: true, restitution: 0.8 }),
-      Bodies.rectangle(width + wallThickness / 2, height / 2, wallThickness, height, { isStatic: true, restitution: 0.8 }),
-    ];
-    World.add(Engine.world, walls);
 
     const depthConfig: Record<DepthLayer, DepthConfig> = {
       0: { scaleRange: [0.2, 0.35], frictionAir: 0.05, opacity: 0.3, blur: 2, driftFactor: 0.35 },
@@ -348,7 +364,7 @@ export default function ConfettiBackground() {
     return () => {
       window.removeEventListener("resize", resize);
       window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseleave", handleMouseLeave);
+      document.removeEventListener("mouseleave", handleMouseLeave);
       Runner.stop(runner);
       Matter.Engine.clear(Engine);
       cancelAnimationFrame(frameId);

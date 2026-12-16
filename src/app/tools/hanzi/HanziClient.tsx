@@ -143,6 +143,39 @@ function statusLabel(entry: USourceEntry, text: TranslationKeys["tools"]["hanzi"
   }
 }
 
+function StrokeSelect({ label, any, options, value, format, onChange, hint }: {
+  label: string;
+  any: string;
+  options: readonly { value: number; count: number }[];
+  value: number | null;
+  format: (value: number) => string;
+  onChange: (value: number | null) => void;
+  hint?: string;
+}) {
+  return (
+    <TextField
+      select
+      fullWidth
+      size="small"
+      label={label}
+      helperText={hint}
+      value={value ?? ""}
+      onChange={(event) => onChange(event.target.value === "" ? null : Number(event.target.value))}
+      slotProps={{ inputLabel: { shrink: true }, select: { native: true } }}
+    >
+      <option value="">{any}</option>
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {`${format(option.value)} (${option.count.toLocaleString()})`}
+        </option>
+      ))}
+      {value !== null && !options.some((option) => option.value === value) && (
+        <option value={value}>{`${format(value)} (0)`}</option>
+      )}
+    </TextField>
+  );
+}
+
 export default function HanziClient() {
   const { t } = useI18n();
   const text = t.tools.hanzi;
@@ -494,13 +527,16 @@ export default function HanziClient() {
     commitTree(replaceIdsNode(editTree, parent, { atom: activeAtom }), parent.length || hasIdsOperator(activeAtom) ? parent : null);
   };
 
-  const applySlotInput = () => {
+  const parsedSlotInput = useMemo<IdsNode | null>(() => {
     const value = cleanIdsVariant(slotInput);
-    if (!value) return;
+    if (!value) return null;
     const characters = Array.from(value);
     const completed = hasIdsOperator(value) ? completeIds(value) : null;
-    const node = completed ? parseIds(completed) : characters.length === 1 ? { atom: characters[0] } : null;
-    if (node) fillSlot(node);
+    return completed ? parseIds(completed) : characters.length === 1 ? { atom: characters[0] } : null;
+  }, [slotInput]);
+
+  const applySlotInput = () => {
+    if (parsedSlotInput) fillSlot(parsedSlotInput);
   };
 
   const uResults = useMemo(() => {
@@ -557,6 +593,7 @@ export default function HanziClient() {
     setMode("ids");
     setIdsQuery(query);
     setIdsDebounced(query);
+    selectSlot(null);
     ensureDetails();
   };
 
@@ -898,6 +935,17 @@ export default function HanziClient() {
               ) : (
                 <Typography variant="body2" color="text.secondary">{text.detail.noIds}</Typography>
               )
+            ) : detailsError ? (
+              <Alert
+                severity="error"
+                action={
+                  <Button color="inherit" size="small" onClick={ensureDetails}>
+                    {text.retry}
+                  </Button>
+                }
+              >
+                {text.loadFailed}
+              </Alert>
             ) : (
               <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
                 <CircularProgress size={14} />
@@ -1296,51 +1344,27 @@ export default function HanziClient() {
                         </Box>
                       </Box>
 
-                      {radicalKey !== null ? (
-                        <Stack direction="row" spacing={0.75} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }}>
-                          <Typography variant="caption" sx={{ fontWeight: 700, mr: 0.25 }}>{text.radical.residual}</Typography>
-                          <Chip
-                            size="small"
-                            label={text.filter.any}
-                            color={residual === null ? "primary" : "default"}
-                            variant={residual === null ? "filled" : "outlined"}
-                            onClick={() => setResidual(null)}
-                          />
-                          {residuals.map((group) => (
-                            <Chip
-                              key={group.residual}
-                              size="small"
-                              label={`${group.residual} (${group.count.toLocaleString()})`}
-                              color={residual === group.residual ? "primary" : "default"}
-                              variant={residual === group.residual ? "filled" : "outlined"}
-                              onClick={() => setResidual(residual === group.residual ? null : group.residual)}
-                            />
-                          ))}
-                        </Stack>
-                      ) : null}
-
-                      <Stack direction="row" spacing={0.75} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }}>
-                        <Tooltip title={text.strokes.hint} enterDelay={300}>
-                          <Typography variant="caption" sx={{ fontWeight: 700, mr: 0.25 }}>{text.strokes.label}</Typography>
-                        </Tooltip>
-                        <Chip
-                          size="small"
-                          label={text.filter.any}
-                          color={strokes === null ? "primary" : "default"}
-                          variant={strokes === null ? "filled" : "outlined"}
-                          onClick={() => setStrokes(null)}
-                        />
-                        {strokeCounts.map((group) => (
-                          <Chip
-                            key={group.strokes}
-                            size="small"
-                            label={`${group.strokes} (${group.count.toLocaleString()})`}
-                            color={strokes === group.strokes ? "primary" : "default"}
-                            variant={strokes === group.strokes ? "filled" : "outlined"}
-                            onClick={() => setStrokes(strokes === group.strokes ? null : group.strokes)}
-                          />
-                        ))}
-                      </Stack>
+                       <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
+                         <StrokeSelect
+                           label={text.strokes.label}
+                           hint={text.strokes.hint}
+                           any={text.filter.any}
+                           options={strokeCounts.map(({ strokes, count }) => ({ value: strokes, count }))}
+                           value={strokes}
+                           format={text.radical.radicalStrokes}
+                           onChange={setStrokes}
+                         />
+                         {radicalKey !== null && (
+                           <StrokeSelect
+                             label={text.radical.residual}
+                             any={text.filter.any}
+                             options={residuals.map(({ residual, count }) => ({ value: residual, count }))}
+                             value={residual}
+                             format={text.radical.radicalStrokes}
+                             onChange={setResidual}
+                           />
+                         )}
+                       </Stack>
 
                       <Stack direction="row" spacing={1} sx={{ alignItems: "center", justifyContent: "space-between" }}>
                         <Typography variant="caption" color="text.secondary">{text.filter.hint}</Typography>
@@ -1375,7 +1399,7 @@ export default function HanziClient() {
                             ),
                             endAdornment: idsQuery ? (
                               <InputAdornment position="end">
-                                <IconButton size="small" aria-label={text.ids.clear} onClick={() => { setIdsQuery(""); idsInputRef.current?.focus(); }} edge="end">
+                                <IconButton size="small" aria-label={text.ids.clear} onClick={() => { setIdsQuery(""); selectSlot(null); idsInputRef.current?.focus(); }} edge="end">
                                   <CloseRoundedIcon fontSize="small" />
                                 </IconButton>
                               </InputAdornment>
@@ -1432,7 +1456,10 @@ export default function HanziClient() {
                             size="small"
                             icon={example.operator ? <IdsOperatorIcon operator={example.operator} /> : undefined}
                             label={example.value}
-                            onClick={() => setIdsQuery(`${example.operator ?? ""}${example.value}`)}
+                            onClick={() => {
+                              setIdsQuery(`${example.operator ?? ""}${example.value}`);
+                              selectSlot(null);
+                            }}
                             sx={{ fontFamily: HANZI_FONT }}
                           />
                         ))}
@@ -1448,7 +1475,10 @@ export default function HanziClient() {
                               variant="outlined"
                               icon={<IdsOperatorIcon operator={operator} />}
                               label={text.ids.operatorNames[operator]}
-                              onClick={() => setIdsQuery(`${operator}${arrangeComponents.value}`)}
+                              onClick={() => {
+                                setIdsQuery(`${operator}${arrangeComponents.value}`);
+                                selectSlot(null);
+                              }}
                             />
                           ))}
                         </Stack>
@@ -1499,12 +1529,13 @@ export default function HanziClient() {
                                         applySlotInput();
                                       }
                                     }}
+                                    error={slotInput.trim().length > 0 && !parsedSlotInput}
                                     placeholder={text.ids.editInput(activeAtom)}
                                     autoComplete="off"
                                     slotProps={{ htmlInput: { "aria-label": text.ids.editInput(activeAtom) }, input: { sx: { fontFamily: HANZI_FONT } } }}
                                     sx={{ width: 180 }}
                                   />
-                                  <Button size="small" variant="contained" disableElevation onClick={applySlotInput} disabled={!slotInput.trim()}>
+                                  <Button size="small" variant="contained" disableElevation onClick={applySlotInput} disabled={!parsedSlotInput}>
                                     {text.ids.editApply}
                                   </Button>
                                   <Button size="small" onClick={() => fillSlot({ atom: "*" })} disabled={activeAtom === "*"}>
@@ -1589,6 +1620,18 @@ export default function HanziClient() {
 
                   {mode === "ids" ? (
                     <Stack spacing={3}>
+                      {detailsError && !details ? (
+                        <Alert
+                          severity="error"
+                          action={
+                            <Button color="inherit" size="small" onClick={ensureDetails}>
+                              {text.retry}
+                            </Button>
+                          }
+                        >
+                          {text.loadFailed}
+                        </Alert>
+                      ) : null}
                       {idsQuery.trim() ? (
                         <Box>
                           {resultsHeader(idsResults.total, "characters")}
@@ -1599,10 +1642,12 @@ export default function HanziClient() {
                             </Typography>
                           ) : null}
                           {!idsIndex ? (
-                            <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-                              <CircularProgress size={14} />
-                              <Typography variant="caption" color="text.secondary">{details ? text.ids.indexing : text.ids.waiting}</Typography>
-                            </Stack>
+                            detailsError && !details ? null : (
+                              <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                                <CircularProgress size={14} />
+                                <Typography variant="caption" color="text.secondary">{details ? text.ids.indexing : text.ids.waiting}</Typography>
+                              </Stack>
+                            )
                           ) : idsResults.characters.length ? (
                             <>
                               {renderCharacterGrid(idsResults.characters.slice(0, visible))}

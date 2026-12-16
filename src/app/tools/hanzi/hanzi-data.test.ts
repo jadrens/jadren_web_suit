@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import {
   buildIdsIndex,
   cleanIdsVariant,
+  codepointCharacters,
   codepointFromText,
   completeIds,
   idsLeaves,
@@ -120,6 +121,13 @@ describe("code points", () => {
   test("does not treat ordinary words as hexadecimal", () => {
     expect(codepointFromText("face")).toBeNull();
     expect(codepointFromText("中")).toBeNull();
+  });
+
+  test("rejects code points above U+10FFFF", () => {
+    expect(codepointFromText("123456")).toBeNull();
+    expect(codepointFromText("U+110000")).toBeNull();
+    expect(codepointFromText("U+10FFFF")).toBe(0x10ffff);
+    expect(codepointCharacters("U+110000 U+4E2D")).toEqual(["中"]);
   });
 
   test("maps blocks", () => {

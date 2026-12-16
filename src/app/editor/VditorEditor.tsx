@@ -1,11 +1,16 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
 import "vditor/dist/index.css";
 import { Box } from "@mui/material";
 import { useTheme } from "@theme/ThemeProvider";
 
+export interface VditorEditorHandle {
+  getValue: () => string;
+}
+
 interface VditorEditorProps {
+  ref?: Ref<VditorEditorHandle>;
   value: string;
   disabled?: boolean;
   locale: "en" | "zh";
@@ -15,6 +20,7 @@ interface VditorEditorProps {
 const VDITOR_CDN = "/vditor";
 
 export default function VditorEditor({
+  ref,
   value,
   disabled = false,
   locale,
@@ -26,6 +32,25 @@ export default function VditorEditor({
   const disabledRef = useRef(disabled);
   const onChangeRef = useRef(onChange);
   const { theme } = useTheme();
+  const themeRef = useRef(theme);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      getValue: () => {
+        const editor = editorRef.current;
+        if (!editor) return valueRef.current;
+        try {
+          const latest = editor.getValue();
+          valueRef.current = latest;
+          return latest;
+        } catch {
+          return valueRef.current;
+        }
+      },
+    }),
+    []
+  );
 
   useEffect(() => {
     disabledRef.current = disabled;
@@ -46,10 +71,43 @@ export default function VditorEditor({
   }, [value]);
 
   useEffect(() => {
+    themeRef.current = theme;
+    editorRef.current?.setTheme(
+      theme === "dark" ? "dark" : "classic",
+      theme === "dark" ? "dark" : "light"
+    );
+  }, [theme]);
+
+  useEffect(() => {
     let cancelled = false;
+    let ready = false;
+    let instance: import("vditor").default | null = null;
+
+    const flushEditorValue = (editor: import("vditor").default) => {
+      try {
+        const latest = editor.getValue();
+        if (latest !== valueRef.current) {
+          valueRef.current = latest;
+          onChangeRef.current(latest);
+        }
+      } catch {
+        // Editor DOM may already be detached.
+      }
+    };
+
+    const destroyTarget = (target: import("vditor").default) => {
+      if (instance === target) instance = null;
+      if (editorRef.current === target) editorRef.current = null;
+      try {
+        target.destroy();
+      } catch {
+        // Ignore teardown errors if Vditor was cancelled mid-initialization.
+      }
+    };
 
     void import("vditor").then(({ default: Vditor }) => {
       if (cancelled || !containerRef.current) return;
+      const currentTheme = themeRef.current;
       const editor = new Vditor(containerRef.current, {
         value: valueRef.current,
         // Self-hosted copy made by scripts/sync-vditor.ts, instead of unpkg.
@@ -58,7 +116,7 @@ export default function VditorEditor({
         height: "100%",
         minHeight: 480,
         lang: locale === "zh" ? "zh_CN" : "en_US",
-        theme: theme === "dark" ? "dark" : "classic",
+        theme: currentTheme === "dark" ? "dark" : "classic",
         cache: { enable: false },
         counter: { enable: true, type: "markdown" },
         resize: { enable: false },
@@ -87,29 +145,48 @@ export default function VditorEditor({
         preview: {
           mode: "editor",
           delay: 300,
-          theme: { current: theme === "dark" ? "dark" : "light" },
+          theme: { current: currentTheme === "dark" ? "dark" : "light" },
         },
         input: (markdown) => {
           valueRef.current = markdown;
           onChangeRef.current(markdown);
         },
+        blur: () => {
+          if (ready) flushEditorValue(editor);
+        },
         after: () => {
+          if (cancelled) {
+            destroyTarget(editor);
+            return;
+          }
+          ready = true;
           editorRef.current = editor;
+          if (editor.getValue() !== valueRef.current) {
+            editor.setValue(valueRef.current, true);
+          }
           if (disabledRef.current) editor.disabled();
+          else editor.enable();
+          const latestTheme = themeRef.current;
           editor.setTheme(
-            theme === "dark" ? "dark" : "classic",
-            theme === "dark" ? "dark" : "light"
+            latestTheme === "dark" ? "dark" : "classic",
+            latestTheme === "dark" ? "dark" : "light"
           );
         },
       });
+      instance = editor;
+      if (cancelled) destroyTarget(editor);
     });
 
     return () => {
       cancelled = true;
-      editorRef.current?.destroy();
-      editorRef.current = null;
+      if (instance && ready) {
+        flushEditorValue(instance);
+      }
+      if (instance) {
+        destroyTarget(instance);
+      }
     };
-  }, [locale, theme]);
+  }, [locale]);
 
   return (
     <Box

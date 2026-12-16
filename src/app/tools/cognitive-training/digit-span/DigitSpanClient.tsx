@@ -101,6 +101,8 @@ export default function DigitSpanClient() {
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   const [digitVisible, setDigitVisible] = useState(false);
   const [simultaneousMs, setSimultaneousMs] = useState(0);
+  const [roundPresentation, setRoundPresentation] = useState<PresentationMode>(DEFAULT_DIGIT_SPAN_SETTINGS.presentation);
+  const [roundCueTiming, setRoundCueTiming] = useState<CueTiming>(DEFAULT_DIGIT_SPAN_SETTINGS.cueTiming);
   const [roundKey, setRoundKey] = useState(0);
 
   const [answerInput, setAnswerInput] = useState("");
@@ -206,6 +208,8 @@ export default function DigitSpanClient() {
 
     setSequence(nextSequence);
     setRule(nextRule);
+    setRoundPresentation(currentSettings.presentation);
+    setRoundCueTiming(currentSettings.cueTiming);
     setAnswerInput("");
     setLastResult(null);
     setRoundKey(runId);
@@ -371,7 +375,8 @@ export default function DigitSpanClient() {
         return;
       }
 
-      const isInteractiveTarget = target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement;
+      const isInteractiveTarget = target instanceof HTMLElement
+        && Boolean(target.closest("button, a, [role='button'], [role='switch'], [role='checkbox'], [role='slider']"));
       if (!isInteractiveTarget && (event.key === "Enter" || event.key === " ")) {
         event.preventDefault();
         startRound();
@@ -735,7 +740,7 @@ export default function DigitSpanClient() {
 
               {phase === "showing" && (
                 <Stack spacing={2.5} sx={{ alignItems: "center", textAlign: "center", py: { xs: 2, sm: 3 } }}>
-                  {settings.cueTiming === "pre" ? (
+                  {roundCueTiming === "pre" ? (
                     <Stack spacing={0.5} sx={{ alignItems: "center" }}>
                       <Chip
                         color={activeRuleColor}
@@ -752,7 +757,7 @@ export default function DigitSpanClient() {
                     </Typography>
                   )}
 
-                  {settings.presentation === "simultaneous" ? (
+                  {roundPresentation === "simultaneous" ? (
                     <Stack spacing={2} sx={{ width: "100%", alignItems: "center", py: 2 }}>
                       <Stack direction="row" spacing={{ xs: 1, sm: 1.5 }} useFlexGap sx={{ flexWrap: "wrap", justifyContent: "center" }}>
                         {sequence.map((digit, index) => (

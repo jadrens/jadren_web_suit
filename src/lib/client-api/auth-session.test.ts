@@ -270,4 +270,86 @@ describe("auth session lifecycle", () => {
     await expect(manager.sendPasswordResetCode("a@example.com")).rejects.toMatchObject({ code: "captcha_required" });
     unregister();
   });
+
+  test("tolerates client clock ahead of server JWT exp without a 0ms refresh loop", async () => {
+    const serverNowSec = Math.floor(Date.now() / 1000) - 20 * 60;
+    const payload = btoa(JSON.stringify({ iat: serverNowSec, exp: serverNowSec + 900 }))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    const skewedJwt = `eyJhbGciOiJIUzI1NiJ9.${payload}.sig`;
+    clients({
+      login: async () => ({
+        accessToken: skewedJwt,
+        expiresIn: 900,
+        refreshWindow: 86_400,
+        user: user("alice"),
+      }),
+    });
+
+    const before = Date.now();
+    await manager.login({ identifier: "alice", password: "password" });
+    const after = Date.now();
+
+    expect(manager.getAccessToken()).toBe(skewedJwt);
+    const snapshot = manager.getSnapshot();
+    expect(snapshot.status).toBe("authenticated");
+    expect(snapshot.expiresAt).toBeGreaterThanOrEqual(before + 900_000);
+    expect(snapshot.expiresAt).toBeLessThanOrEqual(after + 900_000);
+    const scheduledDelays = [...timers.values()].map(({ delay }) => delay);
+    expect(scheduledDelays).toHaveLength(1);
+    expect(scheduledDelays[0]).toBeGreaterThanOrEqual(830_000);
+    expect(scheduledDelays[0]).toBeLessThanOrEqual(840_000);
+  });
+
+  test("verifyEmail invalidates an in-flight pre-verification refresh and refreshes to verified status", async () => {
+    const unverifiedAlice: UserProfile = { ...user("alice"), status: 0 };
+    const verifiedAlice: UserProfile = { ...user("alice"), status: 1 };
+    clients({
+      login: async () => ({
+        accessToken: "token-unverified",
+        expiresIn: 900,
+        refreshWindow: 86_400,
+        user: unverifiedAlice,
+      }),
+    });
+    await manager.login({ identifier: "alice", password: "password" });
+    expect(manager.getSnapshot().user?.status).toBe(0);
+
+    const staleRefresh = deferred<{ accessToken: string; expiresIn: number; refreshWindow: number; user: UserProfile }>();
+    const staleStarted = deferred<void>();
+    let refreshCalls = 0;
+    clients({
+      refresh: () => {
+        refreshCalls++;
+        if (refreshCalls === 1) {
+          staleStarted.resolve();
+          return staleRefresh.promise;
+        }
+        return Promise.resolve({
+          accessToken: "token-verified",
+          expiresIn: 900,
+          refreshWindow: 86_400,
+          user: verifiedAlice,
+        });
+      },
+      verifyEmail: async () => ({ message: "ok", user: verifiedAlice }),
+    });
+
+    const pendingStaleRefresh = manager.refreshAccessToken();
+    await staleStarted.promise;
+
+    const verifying = manager.verifyEmail("alice@example.com", "123456");
+    staleRefresh.resolve({
+      accessToken: "token-stale-unverified",
+      expiresIn: 900,
+      refreshWindow: 86_400,
+      user: unverifiedAlice,
+    });
+
+    await Promise.all([pendingStaleRefresh, verifying]);
+    expect(refreshCalls).toBe(2);
+    expect(manager.getSnapshot().user?.status).toBe(1);
+    expect(manager.getAccessToken()).toBe("token-verified");
+  });
 });

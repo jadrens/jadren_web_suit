@@ -19,7 +19,7 @@ import {
   type SessionGrant,
 } from "@lib/auth/sessions";
 import { CAPTCHA_HEADER, CAPTCHA_LENGTH, captchaStore } from "@lib/captcha/store";
-import { apiFailure } from "../errors";
+import { apiFailure, isUniqueViolation } from "../errors";
 import { headersOf } from "../context";
 
 const DUMMY_PASSWORD_HASH =
@@ -153,37 +153,45 @@ export const authService: ServiceImpl<typeof AuthService> = {
     }
 
     const passwordBcrypt = await bcrypt.hash(password, 12);
-    const user = await withTransaction(async (client) => {
-      await consumeEmailCode(client, email, "register", request.code).catch(codeFailure);
+    let user: UserRow;
+    try {
+      user = await withTransaction(async (client) => {
+        await consumeEmailCode(client, email, "register", request.code).catch(codeFailure);
 
-      // Proving the inbox outranks an earlier, never-verified sign-up for the
-      // same address, so that one is discarded instead of blocking the owner.
-      const existing = firstRow(
-        (await client.query<{ status: number }>(
-          "SELECT status FROM user_main WHERE email = $1 FOR UPDATE",
-          [email]
-        )).rows
-      );
-      if (existing && existing.status !== 0) {
+        // Proving the inbox outranks an earlier, never-verified sign-up for the
+        // same address, so that one is discarded instead of blocking the owner.
+        const existing = firstRow(
+          (await client.query<{ status: number }>(
+            "SELECT status FROM user_main WHERE email = $1 FOR UPDATE",
+            [email]
+          )).rows
+        );
+        if (existing && existing.status !== 0) {
+          throw apiFailure("Nickname or email is already registered", 409, "duplicate_user");
+        }
+        if (existing) await client.query("DELETE FROM user_main WHERE email = $1 AND status = 0", [email]);
+
+        const chosen = await firstFreeNickname(client, nickname ? [nickname] : defaultNicknameCandidates(email));
+        if (!chosen) throw apiFailure("Nickname or email is already registered", 409, "duplicate_user");
+
+        const inserted = firstRow(
+          (await client.query<UserRow>(
+            `INSERT INTO user_main
+              (user_id, nickname, email, phone, password_bcrypt, status)
+             VALUES ($1, $2, $3, $4, $5, 1)
+             RETURNING ${USER_COLUMNS}`,
+            [crypto.randomUUID(), chosen, email, phone, passwordBcrypt]
+          )).rows
+        );
+        if (!inserted) throw new Error("User insert returned no row");
+        return inserted;
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) {
         throw apiFailure("Nickname or email is already registered", 409, "duplicate_user");
       }
-      if (existing) await client.query("DELETE FROM user_main WHERE email = $1 AND status = 0", [email]);
-
-      const chosen = await firstFreeNickname(client, nickname ? [nickname] : defaultNicknameCandidates(email));
-      if (!chosen) throw apiFailure("Nickname or email is already registered", 409, "duplicate_user");
-
-      const inserted = firstRow(
-        (await client.query<UserRow>(
-          `INSERT INTO user_main
-            (user_id, nickname, email, phone, password_bcrypt, status)
-           VALUES ($1, $2, $3, $4, $5, 1)
-           RETURNING ${USER_COLUMNS}`,
-          [crypto.randomUUID(), chosen, email, phone, passwordBcrypt]
-        )).rows
-      );
-      if (!inserted) throw new Error("User insert returned no row");
-      return inserted;
-    });
+      throw error;
+    }
     return startSession(user, context);
   },
 

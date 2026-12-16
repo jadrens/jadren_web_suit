@@ -168,6 +168,7 @@ function MarkdownContent({ content }: MarkdownContentProps) {
       const element = document.getElementById(match.id);
       if (element) {
         element.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
+        setActiveHeadingId(match.id);
       } else if (attempts < maxAttempts) {
         attempts++;
         frame = requestAnimationFrame(tryScroll);
@@ -175,7 +176,7 @@ function MarkdownContent({ content }: MarkdownContentProps) {
     };
     frame = requestAnimationFrame(tryScroll);
     return () => cancelAnimationFrame(frame);
-  }, [headings]);
+  }, [headings, setActiveHeadingId]);
 
   useEffect(() => {
     setHeadings(headings);

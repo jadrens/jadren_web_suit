@@ -5,6 +5,8 @@ import CssBaseline from "@mui/material/CssBaseline";
 import { ReactNode } from "react";
 import { useTheme } from "@theme/ThemeProvider";
 
+const FONT_FAMILY = 'var(--font-inter), "MiSans", var(--font-nunito), system-ui, -apple-system, sans-serif';
+
 const lightTheme = createTheme({
   palette: {
     mode: "light",
@@ -16,7 +18,7 @@ const lightTheme = createTheme({
     action: { hover: "#f0ede8", selected: "#e8e4df" },
   },
   typography: {
-    fontFamily: "'Nunito', var(--font-inter), system-ui, -apple-system, sans-serif",
+    fontFamily: FONT_FAMILY,
   },
 });
 
@@ -31,7 +33,7 @@ const darkTheme = createTheme({
     action: { hover: "#2f2f2f", selected: "#3a3a3a" },
   },
   typography: {
-    fontFamily: "'Nunito', var(--font-inter), system-ui, -apple-system, sans-serif",
+    fontFamily: FONT_FAMILY,
   },
 });
 

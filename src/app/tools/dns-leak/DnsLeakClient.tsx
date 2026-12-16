@@ -218,7 +218,8 @@ export default function DnsLeakClient() {
   // ── fetch geo for one IP, update the row ──
   // Uses geoCacheRef to deduplicate concurrent requests for the same IP
   const fetchGeo = useCallback(
-    async (domain: string, ip: string) => {
+    async (domain: string, ip: string, signal: AbortSignal) => {
+      if (signal.aborted) return;
       setRows((prev) =>
         prev.map((r) =>
           r.domain === domain ? { ...r, geoLoading: true, geoError: null } : r,
@@ -232,7 +233,7 @@ export default function DnsLeakClient() {
             // Use our own API proxy to avoid mixed-content errors
             // (ip-api.com only supports HTTP, so the browser can't call it directly on an HTTPS page)
             return (await toolsApi.ipGeo(ip, {
-              signal: AbortSignal.timeout(10000),
+              signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
             })) as unknown as IpGeolocation;
           } catch {
             // ignore, geo is best-effort
@@ -243,6 +244,7 @@ export default function DnsLeakClient() {
 
       // All domains sharing the same IP await the same Promise
       const data = await geoCacheRef.current[ip];
+      if (signal.aborted) return;
 
       setRows((prev) =>
         prev.map((r) =>
@@ -260,6 +262,7 @@ export default function DnsLeakClient() {
     async (domain: string, signal: AbortSignal): Promise<boolean> => {
       try {
         const [item] = await toolsApi.dnsLeak([domain], { signal });
+        if (signal.aborted) return false;
         if (item && item.found && item.queries.length > 0) {
           setRows((prev) =>
             prev.map((r) =>
@@ -269,7 +272,7 @@ export default function DnsLeakClient() {
             ),
           );
           const ip = pickIp(item.queries[0]);
-          if (ip) void fetchGeo(domain, ip);
+          if (ip) void fetchGeo(domain, ip, signal);
           return true;
         }
       } catch (requestError) {

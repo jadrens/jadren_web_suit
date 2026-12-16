@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, CardActionArea, CardContent, CircularProgress, Divider, Radio, Stack, TextField, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, CardActionArea, CardContent, CircularProgress, Divider, Radio, Stack, TextField, Typography, useMediaQuery } from "@mui/material";
+import { useTheme as useMuiTheme } from "@mui/material/styles";
 import MyLocationIcon from "@mui/icons-material/MyLocation";
 import PublicIcon from "@mui/icons-material/Public";
 import DarkModeRoundedIcon from "@mui/icons-material/DarkModeRounded";
@@ -17,6 +18,8 @@ const valid = (lat: number, lon: number) => Number.isFinite(lat) && lat >= -90 &
 
 export default function SettingsCenter() {
   const { mode, setMode, refreshTheme } = useTheme();
+  const muiTheme = useMuiTheme();
+  const isDesktop = useMediaQuery(muiTheme.breakpoints.up("md"));
   const { t, locale } = useI18n();
   const [latitude, setLatitude] = useState("");
   const [longitude, setLongitude] = useState("");
@@ -106,38 +109,42 @@ export default function SettingsCenter() {
     <Typography component="h1" variant="h4" sx={{ mb: 1, fontWeight: 700 }}>{t.settings.title}</Typography>
     <Typography color="text.secondary" sx={{ mb: 3 }}>{t.settings.description}</Typography>
 
-    <Accordion disableGutters sx={{ display: { xs: "block", md: "none" }, border: 1, borderColor: "divider", borderRadius: "16px !important", overflow: "hidden", boxShadow: "none", "&:before": { display: "none" } }}>
-      <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />} sx={{ px: 2, minHeight: 72, bgcolor: "background.paper" }}>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}><Box sx={{ width: 38, height: 38, borderRadius: 2, display: "grid", placeItems: "center", color: "primary.main", bgcolor: "action.hover" }}><DarkModeRoundedIcon /></Box><Box><Typography sx={{ fontWeight: 700 }}>{t.theme.toggle}</Typography><Typography variant="caption" color="text.secondary">{modes.find((item) => item.value === mode)?.label}</Typography></Box></Box>
-      </AccordionSummary>
-      <AccordionDetails sx={{ px: 2, pb: 2.5, pt: 1 }}>{themeOptions}</AccordionDetails>
-    </Accordion>
-    <Accordion disableGutters sx={{ display: { xs: "block", md: "none" }, mt: 1.5, border: 1, borderColor: "divider", borderRadius: "16px !important", overflow: "hidden", boxShadow: "none", "&:before": { display: "none" } }}>
-      <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />} sx={{ px: 2, minHeight: 72, bgcolor: "background.paper" }}>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}><Box sx={{ width: 38, height: 38, borderRadius: 2, display: "grid", placeItems: "center", color: "primary.main", bgcolor: "action.hover" }}><SmartToyRoundedIcon /></Box><Box><Typography sx={{ fontWeight: 700 }}>{t.settings.llm.title}</Typography><Typography variant="caption" color="text.secondary">{t.settings.llm.subtitle}</Typography></Box></Box>
-      </AccordionSummary>
-      <AccordionDetails sx={{ px: 2, pb: 2.5, pt: 1 }}><LlmApiProfiles /></AccordionDetails>
-    </Accordion>
+    {isDesktop ? (
+      <Box sx={{ display: "grid", gridTemplateColumns: "240px minmax(0, 1fr)", gap: 2.5, alignItems: "start" }}>
+        <Card variant="outlined" sx={{ borderRadius: 3, position: "sticky", top: 24, overflow: "hidden" }}>
+          <CardActionArea onClick={() => setSection("theme")} sx={{ p: 2, display: "flex", justifyContent: "flex-start", gap: 1.5, bgcolor: section === "theme" ? "action.selected" : "transparent" }}>
+            <Box sx={{ width: 38, height: 38, borderRadius: 2, display: "grid", placeItems: "center", color: "primary.main", bgcolor: "action.hover" }}><DarkModeRoundedIcon /></Box>
+            <Box sx={{ flex: 1 }}><Typography sx={{ fontWeight: 700 }}>{t.theme.toggle}</Typography><Typography variant="caption" color="text.secondary">{modes.find((item) => item.value === mode)?.label}</Typography></Box>
+            <ChevronRightRoundedIcon color="action" />
+          </CardActionArea>
+          <Divider />
+          <CardActionArea onClick={() => setSection("llm")} sx={{ p: 2, display: "flex", justifyContent: "flex-start", gap: 1.5, bgcolor: section === "llm" ? "action.selected" : "transparent" }}>
+            <Box sx={{ width: 38, height: 38, borderRadius: 2, display: "grid", placeItems: "center", color: "primary.main", bgcolor: "action.hover" }}><SmartToyRoundedIcon /></Box>
+            <Box sx={{ flex: 1 }}><Typography sx={{ fontWeight: 700 }}>{t.settings.llm.title}</Typography><Typography variant="caption" color="text.secondary">{t.settings.llm.subtitle}</Typography></Box>
+            <ChevronRightRoundedIcon color="action" />
+          </CardActionArea>
+        </Card>
 
-    <Box sx={{ display: { xs: "none", md: "grid" }, gridTemplateColumns: "240px minmax(0, 1fr)", gap: 2.5, alignItems: "start" }}>
-      <Card variant="outlined" sx={{ borderRadius: 3, position: "sticky", top: 24, overflow: "hidden" }}>
-        <CardActionArea onClick={() => setSection("theme")} sx={{ p: 2, display: "flex", justifyContent: "flex-start", gap: 1.5, bgcolor: section === "theme" ? "action.selected" : "transparent" }}>
-          <Box sx={{ width: 38, height: 38, borderRadius: 2, display: "grid", placeItems: "center", color: "primary.main", bgcolor: "action.hover" }}><DarkModeRoundedIcon /></Box>
-          <Box sx={{ flex: 1 }}><Typography sx={{ fontWeight: 700 }}>{t.theme.toggle}</Typography><Typography variant="caption" color="text.secondary">{modes.find((item) => item.value === mode)?.label}</Typography></Box>
-          <ChevronRightRoundedIcon color="action" />
-        </CardActionArea>
-        <Divider />
-        <CardActionArea onClick={() => setSection("llm")} sx={{ p: 2, display: "flex", justifyContent: "flex-start", gap: 1.5, bgcolor: section === "llm" ? "action.selected" : "transparent" }}>
-          <Box sx={{ width: 38, height: 38, borderRadius: 2, display: "grid", placeItems: "center", color: "primary.main", bgcolor: "action.hover" }}><SmartToyRoundedIcon /></Box>
-          <Box sx={{ flex: 1 }}><Typography sx={{ fontWeight: 700 }}>{t.settings.llm.title}</Typography><Typography variant="caption" color="text.secondary">{t.settings.llm.subtitle}</Typography></Box>
-          <ChevronRightRoundedIcon color="action" />
-        </CardActionArea>
-      </Card>
-
-      <Card variant="outlined" sx={{ borderRadius: 3, overflow: "hidden" }}><CardContent sx={{ p: { xs: 2, sm: 3 } }}>
-        <Typography variant="h6" sx={{ mb: 2, fontWeight: 700 }}>{section === "theme" ? t.theme.toggle : t.settings.llm.title}</Typography>
-        {section === "theme" ? themeOptions : <LlmApiProfiles />}
-      </CardContent></Card>
-    </Box>
+        <Card variant="outlined" sx={{ borderRadius: 3, overflow: "hidden" }}><CardContent sx={{ p: { xs: 2, sm: 3 } }}>
+          <Typography variant="h6" sx={{ mb: 2, fontWeight: 700 }}>{section === "theme" ? t.theme.toggle : t.settings.llm.title}</Typography>
+          {section === "theme" ? themeOptions : <LlmApiProfiles />}
+        </CardContent></Card>
+      </Box>
+    ) : (
+      <>
+        <Accordion disableGutters sx={{ border: 1, borderColor: "divider", borderRadius: "16px !important", overflow: "hidden", boxShadow: "none", "&:before": { display: "none" } }}>
+          <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />} sx={{ px: 2, minHeight: 72, bgcolor: "background.paper" }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}><Box sx={{ width: 38, height: 38, borderRadius: 2, display: "grid", placeItems: "center", color: "primary.main", bgcolor: "action.hover" }}><DarkModeRoundedIcon /></Box><Box><Typography sx={{ fontWeight: 700 }}>{t.theme.toggle}</Typography><Typography variant="caption" color="text.secondary">{modes.find((item) => item.value === mode)?.label}</Typography></Box></Box>
+          </AccordionSummary>
+          <AccordionDetails sx={{ px: 2, pb: 2.5, pt: 1 }}>{themeOptions}</AccordionDetails>
+        </Accordion>
+        <Accordion disableGutters sx={{ mt: 1.5, border: 1, borderColor: "divider", borderRadius: "16px !important", overflow: "hidden", boxShadow: "none", "&:before": { display: "none" } }}>
+          <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />} sx={{ px: 2, minHeight: 72, bgcolor: "background.paper" }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}><Box sx={{ width: 38, height: 38, borderRadius: 2, display: "grid", placeItems: "center", color: "primary.main", bgcolor: "action.hover" }}><SmartToyRoundedIcon /></Box><Box><Typography sx={{ fontWeight: 700 }}>{t.settings.llm.title}</Typography><Typography variant="caption" color="text.secondary">{t.settings.llm.subtitle}</Typography></Box></Box>
+          </AccordionSummary>
+          <AccordionDetails sx={{ px: 2, pb: 2.5, pt: 1 }}><LlmApiProfiles /></AccordionDetails>
+        </Accordion>
+      </>
+    )}
   </Box>;
 }

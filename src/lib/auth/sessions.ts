@@ -3,8 +3,6 @@ import { db, firstRow, withTransaction } from "./db";
 
 /** A session lasts this long after sign-in; refreshing does not extend it. */
 export const SESSION_SECONDS = 30 * 24 * 60 * 60;
-/** How long the token replaced by a rotation still works, for parallel refreshes from several tabs. */
-const ROTATION_GRACE_SECONDS = 30;
 
 export const REFRESH_COOKIE = "jadren_refresh";
 // Only the auth service ever receives the cookie.
@@ -18,6 +16,10 @@ interface SessionRow {
   rotated_at: Date;
   expires_at: Date;
   revoked_at: Date | null;
+}
+
+interface PreviousSessionRow extends SessionRow {
+  within_grace: boolean;
 }
 
 export interface SessionGrant {
@@ -76,16 +78,21 @@ export async function rotateSession(token: string): Promise<SessionGrant | null>
       return { sessionId: current.session_id, userId: current.user_id, expiresAt: current.expires_at, token: next };
     }
 
+    // Compute the 30-second parallel-tab rotation grace window in PostgreSQL so
+    // app-server/DB clock skew cannot falsely revoke or extend sessions.
     const previous = firstRow(
       (
-        await client.query<SessionRow>(
-          "SELECT * FROM auth_session WHERE previous_token_hash = $1 FOR UPDATE",
+        await client.query<PreviousSessionRow>(
+          `SELECT *, (rotated_at >= NOW() - INTERVAL '30 seconds') AS within_grace
+             FROM auth_session
+            WHERE previous_token_hash = $1
+            FOR UPDATE`,
           [tokenHash]
         )
       ).rows
     );
     if (!previous || previous.revoked_at || previous.expires_at.getTime() <= Date.now()) return null;
-    if (Date.now() - previous.rotated_at.getTime() <= ROTATION_GRACE_SECONDS * 1000) {
+    if (previous.within_grace) {
       // Another tab refreshed a moment ago and already received the new cookie.
       return { sessionId: previous.session_id, userId: previous.user_id, expiresAt: previous.expires_at, token: null };
     }

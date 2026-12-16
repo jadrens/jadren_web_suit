@@ -8,14 +8,13 @@ import {
   Card,
   CardContent,
   Button,
-  Alert,
   CircularProgress,
   useTheme,
 } from "@mui/material";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import Footer from "@components/ui/layout/Footer";
-import { Snackbar } from "@components/ui/feedback/toast";
+import { toast } from "@components/ui/feedback/toast";
 import { toolsApi } from "@lib/client-api";
 import { useI18n } from "@lib/i18n/app";
 import { useDocumentTitle } from "@hooks/app/useDocumentTitle";
@@ -97,20 +96,23 @@ export default function IpClient() {
   const [ip, setIp] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [snackbarOpen, setSnackbarOpen] = useState(false);
-  const [snackbarMessage, setSnackbarMessage] = useState("");
   const [geoData, setGeoData] = useState<IpGeolocation | null>(null);
   const [geoLoading, setGeoLoading] = useState(false);
 
   // Each refresh gets a number; a late answer to an older one is dropped.
   const requestRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const fetchIp = useCallback(async () => {
     const request = ++requestRef.current;
     const current = () => request === requestRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     setError(null);
     setGeoData(null);
+    setGeoLoading(false);
     try {
       const data = await toolsApi.clientIp();
       if (!current()) return;
@@ -118,7 +120,8 @@ export default function IpClient() {
 
       // Async fetch geo info
       setGeoLoading(true);
-      toolsApi.ipGeo(data.ip, { signal: AbortSignal.timeout(10000) })
+      const geoSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
+      toolsApi.ipGeo(data.ip, { signal: geoSignal })
         .then((geo) => current() && setGeoData(geo as unknown as IpGeolocation))
         .catch(() => current() && setGeoData(null))
         .finally(() => current() && setGeoLoading(false));
@@ -135,17 +138,16 @@ export default function IpClient() {
     return () => {
       window.clearTimeout(timer);
       requests.current++; // unmounting: ignore answers still in flight
+      abortRef.current?.abort();
     };
   }, [fetchIp]);
 
   const copyToClipboard = async (text: string, label: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setSnackbarMessage(label);
-      setSnackbarOpen(true);
+      toast.success(label);
     } catch {
-      setSnackbarMessage(t.tools.ip.copyFailed);
-      setSnackbarOpen(true);
+      toast.error(t.tools.ip.copyFailed);
     }
   };
 
@@ -330,17 +332,6 @@ export default function IpClient() {
         </Box>
       </Box>
       <Footer />
-
-      <Snackbar
-        open={snackbarOpen}
-        autoHideDuration={2000}
-        onClose={() => setSnackbarOpen(false)}
-        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-      >
-        <Alert severity="success" variant="filled" onClose={() => setSnackbarOpen(false)}>
-          {snackbarMessage}
-        </Alert>
-      </Snackbar>
     </div>
   );
 }

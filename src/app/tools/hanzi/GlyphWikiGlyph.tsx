@@ -45,28 +45,37 @@ export default function GlyphWikiGlyph({
   useEffect(() => {
     if (cached !== undefined) return;
 
-    let cancelled = false;
+    const controller = new AbortController();
 
-    fetch(glyphWikiUrl(key), { referrerPolicy: "no-referrer" })
+    fetch(glyphWikiUrl(key), { referrerPolicy: "no-referrer", signal: controller.signal })
       .then(async (response) => {
-        if (!response.ok) throw new Error("missing glyph");
+        if (!response.ok) {
+          rememberGlyph(key, null);
+          return null;
+        }
         const type = response.headers.get("content-type") ?? "";
-        if (!type.includes("svg")) throw new Error("not an SVG");
+        if (!type.includes("svg")) {
+          rememberGlyph(key, null);
+          return null;
+        }
         const text = await response.text();
-        if (!text.includes("<svg")) throw new Error("not an SVG");
-        return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
+        if (!text.includes("<svg")) {
+          rememberGlyph(key, null);
+          return null;
+        }
+        const data = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
+        rememberGlyph(key, data);
+        return data;
       })
       .then((data) => {
-        rememberGlyph(key, data);
-        if (!cancelled) setResult({ key, src: data });
+        if (!controller.signal.aborted) setResult({ key, src: data });
       })
       .catch(() => {
-        rememberGlyph(key, null);
-        if (!cancelled) setResult({ key, src: null });
+        if (!controller.signal.aborted) setResult({ key, src: null });
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [key, cached]);
 

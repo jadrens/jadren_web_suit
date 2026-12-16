@@ -30,6 +30,8 @@ import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import ReplayRoundedIcon from "@mui/icons-material/ReplayRounded";
 import ShuffleRoundedIcon from "@mui/icons-material/ShuffleRounded";
 import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
+import VolumeOffRoundedIcon from "@mui/icons-material/VolumeOffRounded";
+import VolumeUpRoundedIcon from "@mui/icons-material/VolumeUpRounded";
 import Footer from "@components/ui/layout/Footer";
 import { useI18n } from "@lib/i18n/app";
 import { cognitiveTrainingTranslations } from "@lib/i18n/cognitive-training";
@@ -56,6 +58,7 @@ import {
   type SpatialSpanSettings,
   type SpatialSpanStats,
 } from "@lib/cognitive-training/spatial-span";
+import { sfx, unlockAudio } from "@lib/cognitive-training/sound";
 
 type Phase = "idle" | "showing" | "recall" | "result";
 
@@ -93,6 +96,10 @@ export default function SpatialSpanClient() {
   const adaptiveStreakRef = useRef({ correct: 0, wrong: 0 });
   const settingsRef = useRef(settings);
   const hydratedRef = useRef(false);
+
+  const play = useCallback((cue: () => void) => {
+    if (settingsRef.current.sound) cue();
+  }, []);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -138,6 +145,7 @@ export default function SpatialSpanClient() {
 
   const startRound = useCallback(() => {
     clearTimers();
+    unlockAudio();
     const cur = settingsRef.current;
     const nextSeq = generateSpatialSequence(cur.gridSize, cur.length);
     const nextRule = pickSpatialRule(cur.mode, lastRuleRef.current);
@@ -167,6 +175,7 @@ export default function SpatialSpanClient() {
       schedule(() => {
         setLitCell(cellIndex);
         setShowStep(step + 1);
+        play(sfx.flash);
       }, cursorMs);
       cursorMs += timing.showMs;
       schedule(() => {
@@ -178,14 +187,22 @@ export default function SpatialSpanClient() {
     schedule(() => {
       setLitCell(null);
       setPhase("recall");
+      play(sfx.go);
     }, cursorMs);
-  }, [clearTimers]);
+  }, [clearTimers, play]);
 
   const handleCellClick = (cellIndex: number) => {
     if (phase !== "recall") return;
-    if (tapped.includes(cellIndex)) return;
+    if (tapped.includes(cellIndex)) {
+      // Clicking an already-selected cell again deselects it; later taps renumber.
+      setTapped((prev) => prev.filter((cell) => cell !== cellIndex));
+      play(sfx.deselect);
+      return;
+    }
     const nextTapped = [...tapped, cellIndex];
     setTapped(nextTapped);
+
+    if (nextTapped.length < sequence.length) play(() => sfx.select(nextTapped.length - 1));
 
     if (nextTapped.length >= sequence.length) {
       const expected = expectedSpatialSequence(sequence, rule);
@@ -222,6 +239,7 @@ export default function SpatialSpanClient() {
       });
 
       setRoundResult({ isCorrect, expected, tapped: nextTapped, spanDelta, nextLength });
+      play(isCorrect ? sfx.correct : sfx.wrong);
       setPhase("result");
     }
   };
@@ -242,12 +260,14 @@ export default function SpatialSpanClient() {
       }
       if (phase === "recall" && event.key === "Backspace") {
         event.preventDefault();
+        if (tapped.length > 0) play(sfx.deselect);
         setTapped((prev) => prev.slice(0, -1));
         return;
       }
       if (phase === "idle" || phase === "result") {
-        const isButton = target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement;
-        if (!isButton && (event.key === "Enter" || event.key === " ")) {
+        const isInteractiveTarget = target instanceof HTMLElement
+          && Boolean(target.closest("button, a, [role='button'], [role='switch'], [role='checkbox'], [role='slider']"));
+        if (!isInteractiveTarget && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault();
           startRound();
         }
@@ -255,7 +275,7 @@ export default function SpatialSpanClient() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phase, startRound, stopRound]);
+  }, [phase, play, startRound, stopRound, tapped.length]);
 
   const accuracyText = stats.total > 0 ? `${Math.round((stats.correct / stats.total) * 100)}%` : "—";
   const maxSpan = maxSpanForGrid(settings.gridSize);
@@ -270,6 +290,27 @@ export default function SpatialSpanClient() {
             <Button component={Link} href="/tools/cognitive-training" size="small" startIcon={<ArrowBackRoundedIcon />} sx={{ color: "text.secondary" }}>
               {copy.backToHub}
             </Button>
+            <Stack direction="row" spacing={1}>
+            <Tooltip title={settings.sound ? copy.settings.soundOn : copy.settings.soundOff}>
+              <IconButton
+                size="small"
+                aria-label={settings.sound ? copy.settings.soundOn : copy.settings.soundOff}
+                aria-pressed={settings.sound}
+                onClick={() => {
+                  const next = !settings.sound;
+                  setSettings((prev) => ({ ...prev, sound: next }));
+                  if (next) { unlockAudio(); sfx.select(0); }
+                }}
+                sx={{
+                  width: 36, height: 36, borderRadius: 1.5, border: 1,
+                  borderColor: "divider",
+                  color: settings.sound ? "primary.main" : "text.disabled",
+                  "&:hover": { bgcolor: "action.hover" },
+                }}
+              >
+                {settings.sound ? <VolumeUpRoundedIcon fontSize="small" /> : <VolumeOffRoundedIcon fontSize="small" />}
+              </IconButton>
+            </Tooltip>
             <Tooltip title={copy.settings.toggle}>
               <IconButton
                 size="small"
@@ -287,6 +328,7 @@ export default function SpatialSpanClient() {
                 <TuneRoundedIcon fontSize="small" />
               </IconButton>
             </Tooltip>
+            </Stack>
           </Stack>
 
           <Box sx={{ mb: 2.5 }}>
@@ -479,6 +521,7 @@ export default function SpatialSpanClient() {
                       </Typography>
                       <Typography variant="caption" color="text.secondary">
                         {activeRuleCopy.instruction} · {copy.stage.tapProgress(tapped.length, sequence.length)}
+                        {tapped.length > 0 && <> · {copy.stage.deselectHint}</>}
                       </Typography>
                     </Box>
                   )}
@@ -563,7 +606,7 @@ export default function SpatialSpanClient() {
                           key={cellIndex}
                           component="button"
                           type="button"
-                          disabled={phase !== "recall" || tapOrder >= 0}
+                          disabled={phase !== "recall"}
                           onClick={() => handleCellClick(cellIndex)}
                           sx={{
                             aspectRatio: "1",
@@ -577,12 +620,14 @@ export default function SpatialSpanClient() {
                             fontSize: "1.35rem",
                             fontWeight: 850,
                             fontFamily: "var(--font-jetbrains-mono), monospace",
-                            cursor: phase === "recall" && tapOrder < 0 ? "pointer" : "default",
+                            cursor: phase === "recall" ? "pointer" : "default",
                             boxShadow: isLit ? `0 0 22px ${alpha(theme.palette.primary.main, 0.5)}` : "none",
                             transform: isLit ? "scale(1.04)" : "scale(1)",
                             transition: "all 110ms ease",
-                            "&:hover": phase === "recall" && tapOrder < 0
-                              ? { borderColor: "primary.main", bgcolor: alpha(theme.palette.primary.main, 0.1) }
+                            "&:hover": phase === "recall"
+                              ? tapOrder < 0
+                                ? { borderColor: "primary.main", bgcolor: alpha(theme.palette.primary.main, 0.1) }
+                                : { opacity: 0.75 }
                               : undefined,
                           }}
                         >
@@ -605,7 +650,7 @@ export default function SpatialSpanClient() {
                         variant="outlined"
                         startIcon={<BackspaceRoundedIcon fontSize="small" />}
                         disabled={tapped.length === 0}
-                        onClick={() => setTapped((prev) => prev.slice(0, -1))}
+                        onClick={() => { play(sfx.deselect); setTapped((prev) => prev.slice(0, -1)); }}
                       >
                         {copy.stage.undo}
                       </Button>

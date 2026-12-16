@@ -283,8 +283,9 @@ export default function NBackClient() {
         return;
       }
 
-      const isButton = target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement;
-      if (!isButton && (event.key === "Enter" || event.key === " ")) {
+      const isInteractiveTarget = target instanceof HTMLElement
+        && Boolean(target.closest("button, a, [role='button'], [role='switch'], [role='checkbox'], [role='slider']"));
+      if (!isInteractiveTarget && (event.key === "Enter" || event.key === " ")) {
         event.preventDefault();
         startSession();
       }

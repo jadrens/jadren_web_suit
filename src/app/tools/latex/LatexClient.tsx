@@ -362,6 +362,7 @@ export default function LatexClient() {
 
   const toggleKeyboard = () => {
     const keyboard = window.mathVirtualKeyboard;
+    if (!keyboard) return;
     if (keyboard.visible) {
       // MathLive's virtual-keyboard-toggle handler blurs and refocuses focused "auto" fields on hide,
       // which triggers its touch-device focusin listener to re-open the keyboard 300ms later.
@@ -495,14 +496,18 @@ export default function LatexClient() {
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 2, py: 1, borderBottom: 1, borderColor: "divider" }}>
                   <Typography variant="subtitle2" sx={{ fontWeight: 700, flex: 1 }}>{text.lines}</Typography>
                   <Tooltip title={text.keyboard}>
-                    <IconButton size="small" onMouseDown={keepFocus} onClick={toggleKeyboard} aria-label={text.keyboard}>
-                      <KeyboardRoundedIcon fontSize="small" />
-                    </IconButton>
+                    <span>
+                      <IconButton size="small" disabled={!Mathfield} onMouseDown={keepFocus} onClick={toggleKeyboard} aria-label={text.keyboard}>
+                        <KeyboardRoundedIcon fontSize="small" />
+                      </IconButton>
+                    </span>
                   </Tooltip>
                   <Tooltip title={text.clear}>
-                    <IconButton size="small" onClick={clearAll} aria-label={text.clear}>
-                      <ClearAllRoundedIcon fontSize="small" />
-                    </IconButton>
+                    <span>
+                      <IconButton size="small" disabled={!Mathfield} onClick={clearAll} aria-label={text.clear}>
+                        <ClearAllRoundedIcon fontSize="small" />
+                      </IconButton>
+                    </span>
                   </Tooltip>
                 </Box>
 

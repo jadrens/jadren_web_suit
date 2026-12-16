@@ -14,14 +14,15 @@ import {
   recordRejectionNotification,
   rejectDraft,
   saveDraft,
+  WorkflowError,
   type EditorArticle,
   type EditorArticleSummary,
 } from "@lib/publishing/editor";
 import { sendBlogApprovalEmail, sendBlogDeletionEmail, sendBlogRejectionEmail } from "@lib/auth/mailer";
-import { apiFailure } from "../errors";
+import { apiFailure, isUniqueViolation } from "../errors";
 import { headersOf } from "../context";
 
-const UUID = /^[0-9a-f-]{36}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function requireEditor(context: Parameters<typeof headersOf>[0]) {
   const user = await editorUser(headersOf(context));
@@ -35,18 +36,15 @@ async function requireAdmin(context: Parameters<typeof headersOf>[0], message = 
   return user;
 }
 
-function errorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
-}
-
-/** The publishing layer reports failures as plain messages; map them to RPC codes. */
-function workflowFailure(detail: string, notFound: string, invalidPrefix = false) {
-  const status = detail === notFound || detail.endsWith("not found")
-    ? 404
-    : invalidPrefix && detail.startsWith("Invalid")
-      ? 400
-      : 409;
-  return apiFailure(detail, status, status === 404 ? "not_found" : status === 400 ? "invalid_request" : "conflict");
+/** Map expected workflow and unique-constraint errors; let unexpected errors hit errorBoundary (500). */
+function rethrowWorkflowError(error: unknown, conflictMessage: string): never {
+  if (error instanceof WorkflowError) {
+    throw apiFailure(error.message, error.status, error.code);
+  }
+  if (isUniqueViolation(error)) {
+    throw apiFailure(conflictMessage, 409, "conflict");
+  }
+  throw error;
 }
 
 function articleMessage(article: EditorArticleSummary | EditorArticle) {
@@ -111,14 +109,14 @@ export const editorService: ServiceImpl<typeof EditorService> = {
       });
       return { pendingId: await saveDraft(user.sub, user.isAdmin, input) };
     } catch (error) {
-      throw workflowFailure(errorMessage(error, "Editor request failed"), "", true);
+      rethrowWorkflowError(error, "A draft with this locale and slug or article already exists");
     }
   },
 
   async publishDraft(request, context) {
     const user = await requireEditor(context);
     if (!user.isAdmin) throw apiFailure("Administrator approval is required", 403, "forbidden");
-    if (!request.pendingId) throw apiFailure("pendingId is required", 400, "invalid_pending_id");
+    if (!UUID.test(request.pendingId)) throw apiFailure("A valid pendingId is required", 400, "invalid_pending_id");
     const message = request.message.trim();
     if (message.length > 2000) {
       throw apiFailure("Approval message must not exceed 2000 characters", 400, "invalid_message");
@@ -128,7 +126,7 @@ export const editorService: ServiceImpl<typeof EditorService> = {
     try {
       published = await publishDraft(request.pendingId);
     } catch (error) {
-      throw workflowFailure(errorMessage(error, "Unable to publish draft"), "");
+      rethrowWorkflowError(error, "An article with this locale and slug already exists");
     }
     revalidateTag("blog-posts", { expire: 0 });
     try {
@@ -162,13 +160,14 @@ export const adminService: ServiceImpl<typeof AdminService> = {
 
   async rejectPending(request, context) {
     const user = await requireAdmin(context);
+    if (!UUID.test(request.pendingId)) throw apiFailure("A valid pendingId is required", 400, "invalid_pending_id");
     const reason = reasonOf(request.reason, "rejection");
 
     let rejection;
     try {
       rejection = await rejectDraft(user.sub, request.pendingId, reason);
     } catch (error) {
-      throw workflowFailure(errorMessage(error, "Unable to reject pending submission"), "Draft not found", true);
+      rethrowWorkflowError(error, "Draft has already been rejected");
     }
     let providerEmailId: string;
     try {
@@ -197,22 +196,24 @@ export const adminService: ServiceImpl<typeof AdminService> = {
 
   async forkPending(request, context) {
     const user = await requireAdmin(context);
+    if (!UUID.test(request.pendingId)) throw apiFailure("A valid pendingId is required", 400, "invalid_pending_id");
     try {
       return { pendingId: await forkDraft(user.sub, request.pendingId) };
     } catch (error) {
-      throw workflowFailure(errorMessage(error, "Unable to fork pending submission"), "Draft not found");
+      rethrowWorkflowError(error, "A forked draft already exists");
     }
   },
 
   async deleteArticle(request, context) {
     const user = await requireAdmin(context);
+    if (!UUID.test(request.postId)) throw apiFailure("A valid postId is required", 400, "invalid_post_id");
     const reason = reasonOf(request.reason, "deletion");
 
     let deleted;
     try {
       deleted = await deletePublishedArticle(user.sub, request.postId, reason);
     } catch (error) {
-      throw workflowFailure(errorMessage(error, "Unable to delete article"), "Article not found", true);
+      rethrowWorkflowError(error, "Unable to delete article due to a conflict");
     }
     revalidateTag("blog-posts", { expire: 0 });
     if (!deleted.authorId || !deleted.email) return { deleted: true };
@@ -235,10 +236,11 @@ export const adminService: ServiceImpl<typeof AdminService> = {
 
   async forkArticle(request, context) {
     const user = await requireAdmin(context);
+    if (!UUID.test(request.postId)) throw apiFailure("A valid postId is required", 400, "invalid_post_id");
     try {
       return { pendingId: await forkPublishedArticle(user.sub, request.postId) };
     } catch (error) {
-      throw workflowFailure(errorMessage(error, "Unable to fork article"), "Article not found");
+      rethrowWorkflowError(error, "A forked draft already exists");
     }
   },
 };

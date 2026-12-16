@@ -4,8 +4,10 @@ import { resolve } from "node:path";
 import type { ServiceImpl } from "@connectrpc/connect";
 import type { SentencePracticeService, VocabularyDrillService } from "@gen/jadren/v1/vocabulary_pb";
 import { db, withTransaction } from "@lib/auth/db";
+import { requestIp } from "@lib/auth/email-send-rate-limit";
 import { nceeDatabasePath } from "@lib/database/paths";
 import { lookupDictionaryEntry, normalizeDictionaryKey } from "@lib/dictionary/server";
+import { sharedLimiter } from "@lib/rate-limit/sqlite-window";
 import { refreshCollectionOrders } from "@lib/vocabulary-practice/collection-order-server";
 import { reviewItemKey } from "@lib/vocabulary-practice/collection-order";
 import { validReviewEvents } from "@lib/vocabulary-practice/collection-reviews";
@@ -36,7 +38,9 @@ function plainMeanings(meanings: ReadonlyArray<{ text: string; partOfSpeech: str
 }
 
 function plainPhonetics(phonetics: ReadonlyArray<{ accent: string; text: string; audio?: string }>) {
-  return phonetics.map(({ accent, text, audio }) => ({ accent, text, ...(audio ? { audio } : {}) }));
+  return phonetics
+    .map(({ accent, text, audio }) => ({ accent, text: text.trim(), ...(audio ? { audio } : {}) }))
+    .filter(({ text }) => Boolean(text));
 }
 
 // --- Sentence practice -----------------------------------------------------
@@ -110,26 +114,25 @@ export const sentencePracticeService: ServiceImpl<typeof SentencePracticeService
       const saved = await withTransaction(async (client) => {
         const owned = await client.query("SELECT 1 FROM vocabulary_collection WHERE collection_id=$1 AND user_id=$2 FOR UPDATE", [collectionId, user.sub]);
         if (!owned.rows.length) return null;
-        const existing = await client.query<CollectionUsageItemRow>(
-          `SELECT collection_id,dataset,source_word_id,word,meanings,sentence_practice,created_at FROM vocabulary_collection_item WHERE collection_id=$1 AND lower(word)=lower($2) ORDER BY created_at LIMIT 1 FOR UPDATE`,
+        const effective = await client.query<CollectionUsageItemRow>(
+          `${USAGE_ITEMS_SQL} WHERE i.collection_id=$1 AND lower(i.word)=lower($2) ORDER BY i.created_at FOR UPDATE OF i`,
           [collectionId, word]
         );
-        let row = existing.rows[0];
-        if (row) {
-          const meanings = collectionMeanings(row.meanings);
-          if (meanings.some((meaning) => meaning.text.toLocaleLowerCase() === prompt.toLocaleLowerCase())) {
-            return { duplicate: true as const };
-          }
+        if (effective.rows.some((item) => collectionMeanings(item.meanings).some((meaning) => meaning.text.toLocaleLowerCase() === prompt.toLocaleLowerCase()))) {
+          return { duplicate: true as const };
+        }
+        const customRow = effective.rows.find((item) => item.dataset === "custom");
+        if (customRow) {
+          const meanings = collectionMeanings(customRow.meanings);
           const meaning = { text: prompt, partOfSpeech: "other" };
           await client.query(
             "UPDATE vocabulary_collection_item SET meanings=$4::jsonb WHERE collection_id=$1 AND dataset=$2 AND source_word_id=$3",
-            [collectionId, row.dataset, row.source_word_id, JSON.stringify([...meanings, meaning])]
+            [collectionId, customRow.dataset, customRow.source_word_id, JSON.stringify([...meanings, meaning])]
           );
-          row = { ...row, meanings: [...meanings, meaning] };
-          return { usage: collectionUsage(row, meaning) };
+          return { usage: collectionUsage({ ...customRow, meanings: [...meanings, meaning] }, meaning) };
         }
         const next = await client.query<{ source_word_id: number }>(
-          "SELECT COALESCE(MIN(source_word_id),0)-1 AS source_word_id FROM vocabulary_collection_item WHERE collection_id=$1 AND dataset='custom'",
+          "SELECT LEAST(COALESCE(MIN(source_word_id),0),0)-1 AS source_word_id FROM vocabulary_collection_item WHERE collection_id=$1",
           [collectionId]
         );
         const meaning = { text: prompt, partOfSpeech: "other" };
@@ -286,6 +289,12 @@ interface OnlineDefinition { definition?: unknown; example?: unknown }
 interface OnlineMeaning { partOfSpeech?: unknown; definitions?: OnlineDefinition[] }
 interface OnlineEntry { phonetic?: unknown; phonetics?: Array<{ text?: unknown; audio?: unknown }>; meanings?: OnlineMeaning[] }
 
+const onlineDictionaryLimiter = () =>
+  sharedLimiter("online_dictionary_requests", [
+    { windowMs: 60_000, limit: 60 },
+    { windowMs: 60 * 60_000, limit: 600 },
+  ]);
+
 // --- Collections -----------------------------------------------------------
 
 function meaningsFromDatabase(value: unknown) {
@@ -397,10 +406,11 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
   },
 
   async searchWords(request) {
-    const { dataset } = drillParameters(request.dataset, request.mode);
+    const { dataset, mode } = drillParameters(request.dataset, request.mode);
     const search = request.query.trim();
     if (!search) return { matches: [] };
-    const matches = readDatabase(dataset, (database) => database.query<{ id: number; english: string }, [string]>("SELECT id, english FROM words WHERE english LIKE ? COLLATE NOCASE ORDER BY english LIMIT 20").all(`%${search}%`));
+    const condition = mode === "phonetic" ? "(phonetic_br <> '' OR phonetic_us <> '')" : "chinese <> ''";
+    const matches = readDatabase(dataset, (database) => database.query<{ id: number; english: string }, [string]>(`SELECT id, english FROM words WHERE (${condition}) AND english LIKE ? COLLATE NOCASE ORDER BY english LIMIT 20`).all(`%${search}%`));
     return { matches };
   },
 
@@ -413,13 +423,23 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
     return { words };
   },
 
-  async lookupOnlineWord(request) {
+  async lookupOnlineWord(request, context) {
     const word = request.word.trim();
     if (!/^[a-zA-Z][a-zA-Z '-]{0,98}$/.test(word)) throw apiFailure("Invalid word", 400, "invalid_word");
-    const response = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`, { headers: { accept: "application/json" }, next: { revalidate: 86400 } });
+    if (!onlineDictionaryLimiter().consume(requestIp(headersOf(context)))) {
+      context.responseHeader.set("Retry-After", "60");
+      throw apiFailure("Too many dictionary lookups. Try again in a minute.", 429, "rate_limited");
+    }
+    const response = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`, {
+      headers: { accept: "application/json" },
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(8_000),
+    });
     if (response.status === 404) throw apiFailure("Word not found", 404, "word_not_found");
     if (!response.ok) throw new Error(`Dictionary API returned ${response.status}`);
-    const entries = await response.json() as OnlineEntry[];
+    const rawEntries: unknown = await response.json();
+    if (!Array.isArray(rawEntries)) throw apiFailure("Word not found", 404, "word_not_found");
+    const entries = rawEntries as OnlineEntry[];
     const phonetics = entries.flatMap((entry) => entry.phonetics || []).flatMap((item) => {
       const text = String(item.text || "").trim();
       const audio = String(item.audio || "").trim();
@@ -499,13 +519,23 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
 
   async saveProgress(request, context) {
     const user = await verifiedVocabularyUser(headersOf(context));
-    if (!["phonetic", "meaning", "word"].includes(request.mode)) throw apiFailure("Invalid progress", 400, "invalid_progress");
+    const dataset = (request.dataset || "ncee").trim();
+    if (
+      !["phonetic", "meaning", "word"].includes(request.mode) ||
+      !dataset ||
+      dataset.length > 120 ||
+      !Number.isInteger(request.index) ||
+      request.index < 0 ||
+      request.order.length > 20000
+    ) {
+      throw apiFailure("Invalid progress", 400, "invalid_progress");
+    }
     const orderGeneratedAt = request.orderGeneratedAt && Number.isFinite(Date.parse(request.orderGeneratedAt)) ? request.orderGeneratedAt : null;
     const postgresOrder = `{${request.order.join(",")}}`;
     await db.query(
       `INSERT INTO vocabulary_drill_progress(user_id,dataset,mode,word_order,current_index,order_generated_at) VALUES($1,$2,$3,$4::integer[],$5,$6)
        ON CONFLICT(user_id,dataset,mode) DO UPDATE SET word_order=EXCLUDED.word_order,current_index=EXCLUDED.current_index,order_generated_at=EXCLUDED.order_generated_at,updated_at=NOW()`,
-      [user.sub, request.dataset || "ncee", request.mode, postgresOrder, request.index, orderGeneratedAt]
+      [user.sub, dataset, request.mode, postgresOrder, request.index, orderGeneratedAt]
     );
     return { saved: true };
   },
@@ -529,6 +559,7 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
   async deleteCollection(request, context) {
     const user = await verifiedVocabularyUser(headersOf(context));
     const { collectionId } = request;
+    if (!UUID_PATTERN.test(collectionId)) throw apiFailure("Invalid collection", 400, "invalid_collection");
     const deleted = await withTransaction(async (client) => {
       const result = await client.query<{ collection_id: string }>(
         "DELETE FROM vocabulary_collection WHERE collection_id=$1 AND user_id=$2 RETURNING collection_id",
@@ -553,18 +584,30 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
     const user = await verifiedVocabularyUser(headersOf(context));
     const { collectionId } = request;
     const requestedId = request.sourceWordId ?? null;
+    const dataset = requestedId === null ? "custom" : (request.dataset || "ncee").trim();
     const word = request.word.trim();
     const meanings = plainMeanings(request.meanings.filter((meaning) => meaning.text.trim()));
-    if (!collectionId || !word || word.length > 100 || !meanings.length) throw apiFailure("Invalid item", 400, "invalid_item");
+    if (
+      !UUID_PATTERN.test(collectionId) ||
+      !dataset ||
+      dataset.length > 120 ||
+      !word ||
+      word.length > 100 ||
+      !meanings.length
+    ) {
+      throw apiFailure("Invalid item", 400, "invalid_item");
+    }
     const phonetics = plainPhonetics(request.phonetics);
 
     const item = await withTransaction(async (client) => {
       const owned = await client.query("SELECT 1 FROM vocabulary_collection WHERE collection_id=$1 AND user_id=$2 FOR UPDATE", [collectionId, user.sub]);
       if (!owned.rows.length) return null;
-      const dataset = requestedId === null ? "custom" : request.dataset || "ncee";
       let sourceWordId = requestedId;
       if (sourceWordId === null) {
-        const next = await client.query<{ source_word_id: number }>("SELECT COALESCE(MIN(source_word_id),0)-1 AS source_word_id FROM vocabulary_collection_item WHERE collection_id=$1 AND dataset='custom'", [collectionId]);
+        const next = await client.query<{ source_word_id: number }>(
+          "SELECT LEAST(COALESCE(MIN(source_word_id),0),0)-1 AS source_word_id FROM vocabulary_collection_item WHERE collection_id=$1",
+          [collectionId]
+        );
         sourceWordId = Number(next.rows[0].source_word_id);
       }
       const combinedPhonetic = formatVocabularyPhonetics(phonetics as DisplayPhonetic[], request.phonetic).slice(0, 160);
@@ -585,45 +628,98 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
   async transferItem(request, context) {
     const user = await verifiedVocabularyUser(headersOf(context));
     const { collectionId, dataset, sourceWordId } = request;
-    if (!collectionId || !dataset) throw apiFailure("Invalid item", 400, "invalid_item");
+    if (!UUID_PATTERN.test(collectionId) || !dataset || dataset.length > 120) {
+      throw apiFailure("Invalid item", 400, "invalid_item");
+    }
     const result = await withTransaction(async (client) => {
-      const source = await client.query<{ name: string; transfer_origin_collection_id: string | null; transfer_origin_dataset: string | null; transfer_origin_source_word_id: number | null }>(
-        `SELECT c.name,i.transfer_origin_collection_id,i.transfer_origin_dataset,i.transfer_origin_source_word_id FROM vocabulary_collection_item i JOIN vocabulary_collection c USING(collection_id)
-          WHERE c.user_id=$1 AND i.collection_id=$2 AND i.dataset=$3 AND i.source_word_id=$4 FOR UPDATE`,
+      const peek = await client.query<{ name: string; transfer_origin_collection_id: string | null; transfer_origin_dataset: string | null; transfer_origin_source_word_id: number | null }>(
+        `SELECT c.name,i.transfer_origin_collection_id,i.transfer_origin_dataset,i.transfer_origin_source_word_id
+           FROM vocabulary_collection_item i JOIN vocabulary_collection c USING(collection_id)
+          WHERE c.user_id=$1 AND i.collection_id=$2 AND i.dataset=$3 AND i.source_word_id=$4`,
         [user.sub, collectionId, dataset, sourceWordId]
       );
-      if (!source.rows.length) return null;
-      const isRestore = source.rows[0].name.toLocaleLowerCase() === "transferred";
+      if (!peek.rows.length) return null;
+      const isRestore = peek.rows[0].name.toLocaleLowerCase() === "transferred";
       let destinationCollectionId: string;
       let destinationDataset = dataset;
       let destinationSourceWordId = sourceWordId;
       if (isRestore) {
-        destinationCollectionId = source.rows[0].transfer_origin_collection_id || "";
-        destinationDataset = source.rows[0].transfer_origin_dataset || "";
-        destinationSourceWordId = Number(source.rows[0].transfer_origin_source_word_id);
-        if (!destinationCollectionId || !destinationDataset || !Number.isInteger(destinationSourceWordId)) throw new Error("transfer_origin_missing");
-        const owned = await client.query("SELECT 1 FROM vocabulary_collection WHERE collection_id=$1 AND user_id=$2 FOR UPDATE", [destinationCollectionId, user.sub]);
-        if (!owned.rows.length) throw new Error("transfer_origin_missing");
-      } else {
-        const existing = await client.query<{ collection_id: string }>("SELECT collection_id FROM vocabulary_collection WHERE user_id=$1 AND LOWER(name)='transferred' ORDER BY created_at LIMIT 1 FOR UPDATE", [user.sub]);
-        if (existing.rows.length) destinationCollectionId = existing.rows[0].collection_id;
-        else {
-          destinationCollectionId = randomUUID();
-          await client.query("INSERT INTO vocabulary_collection(collection_id,user_id,name) VALUES($1,$2,'transferred')", [destinationCollectionId, user.sub]);
+        destinationCollectionId = peek.rows[0].transfer_origin_collection_id || "";
+        destinationDataset = peek.rows[0].transfer_origin_dataset || "";
+        destinationSourceWordId = Number(peek.rows[0].transfer_origin_source_word_id);
+        if (!UUID_PATTERN.test(destinationCollectionId) || !destinationDataset || !Number.isInteger(destinationSourceWordId)) {
+          throw apiFailure("Origin collection is no longer available", 409, "transfer_origin_missing");
         }
-        const collision = await client.query("SELECT 1 FROM vocabulary_collection_item WHERE collection_id=$1 AND dataset=$2 AND source_word_id=$3", [destinationCollectionId, destinationDataset, destinationSourceWordId]);
+      } else {
+        const existing = await client.query<{ collection_id: string }>(
+          "SELECT collection_id FROM vocabulary_collection WHERE user_id=$1 AND LOWER(name)='transferred' ORDER BY created_at LIMIT 1",
+          [user.sub]
+        );
+        if (existing.rows.length) {
+          destinationCollectionId = existing.rows[0].collection_id;
+        } else {
+          await client.query(
+            "INSERT INTO vocabulary_collection(collection_id,user_id,name) VALUES($1,$2,'transferred') ON CONFLICT (user_id, name) DO NOTHING",
+            [randomUUID(), user.sub]
+          );
+          const created = await client.query<{ collection_id: string }>(
+            "SELECT collection_id FROM vocabulary_collection WHERE user_id=$1 AND LOWER(name)='transferred' ORDER BY created_at LIMIT 1",
+            [user.sub]
+          );
+          if (!created.rows.length) throw apiFailure("Destination collection is unavailable", 409, "transfer_destination_missing");
+          destinationCollectionId = created.rows[0].collection_id;
+        }
+      }
+
+      // Lock all involved collections in deterministic collection_id order before
+      // locking the item row to prevent AB-BA deadlocks on bidirectional transfers.
+      const involvedCollectionIds = [...new Set([collectionId, destinationCollectionId])].sort();
+      const collectionPlaceholders = involvedCollectionIds.map((_, index) => `$${index + 2}`).join(", ");
+      const lockedCollections = await client.query<{ collection_id: string }>(
+        `SELECT collection_id FROM vocabulary_collection WHERE user_id=$1 AND collection_id IN (${collectionPlaceholders}) ORDER BY collection_id FOR UPDATE`,
+        [user.sub, ...involvedCollectionIds]
+      );
+      const lockedIds = new Set(lockedCollections.rows.map((row) => row.collection_id));
+      if (!lockedIds.has(collectionId)) return null;
+      if (!lockedIds.has(destinationCollectionId)) {
+        throw apiFailure(
+          isRestore ? "Origin collection is no longer available" : "Destination collection is unavailable",
+          409,
+          isRestore ? "transfer_origin_missing" : "transfer_destination_missing",
+        );
+      }
+
+      const source = await client.query<{ transfer_origin_collection_id: string | null }>(
+        `SELECT i.transfer_origin_collection_id
+           FROM vocabulary_collection_item i JOIN vocabulary_collection c USING(collection_id)
+          WHERE c.user_id=$1 AND i.collection_id=$2 AND i.dataset=$3 AND i.source_word_id=$4
+          FOR UPDATE OF i`,
+        [user.sub, collectionId, dataset, sourceWordId]
+      );
+      if (!source.rows.length) return null;
+
+      if (!isRestore) {
+        const collision = await client.query(
+          "SELECT 1 FROM vocabulary_collection_item WHERE collection_id=$1 AND dataset=$2 AND source_word_id=$3",
+          [destinationCollectionId, destinationDataset, destinationSourceWordId]
+        );
         if (collision.rows.length) {
-          const next = await client.query<{ source_word_id: number }>("SELECT COALESCE(MIN(source_word_id),0)-1 AS source_word_id FROM vocabulary_collection_item WHERE collection_id=$1 AND dataset=$2", [destinationCollectionId, destinationDataset]);
+          const next = await client.query<{ source_word_id: number }>(
+            "SELECT LEAST(COALESCE(MIN(source_word_id),0),0)-1 AS source_word_id FROM vocabulary_collection_item WHERE collection_id=$1",
+            [destinationCollectionId]
+          );
           destinationSourceWordId = Number(next.rows[0].source_word_id);
         }
       }
       const inserted = await client.query<{ source_word_id: number }>(
-        `INSERT INTO vocabulary_collection_item(collection_id,dataset,source_word_id,word,phonetic,phonetics,meanings,plural_forms,past_forms,example,definition,transfer_origin_collection_id,transfer_origin_dataset,transfer_origin_source_word_id,appearance_count,correct_count,wrong_count,last_reviewed_at,memory_card,review_seed,review_history)
-          SELECT $4,$5,$6,word,phonetic,phonetics,meanings,plural_forms,past_forms,example,definition,$7,$8,$9,appearance_count,correct_count,wrong_count,last_reviewed_at,memory_card,review_seed,review_history FROM vocabulary_collection_item
+        `INSERT INTO vocabulary_collection_item(collection_id,dataset,source_word_id,word,phonetic,phonetics,meanings,plural_forms,past_forms,example,definition,transfer_origin_collection_id,transfer_origin_dataset,transfer_origin_source_word_id,appearance_count,correct_count,wrong_count,created_at,last_reviewed_at,memory_card,review_seed,review_history,sentence_practice)
+          SELECT $4,$5,$6,word,phonetic,phonetics,meanings,plural_forms,past_forms,example,definition,$7,$8,$9,appearance_count,correct_count,wrong_count,created_at,last_reviewed_at,memory_card,review_seed,review_history,sentence_practice FROM vocabulary_collection_item
           WHERE collection_id=$1 AND dataset=$2 AND source_word_id=$3 ON CONFLICT DO NOTHING RETURNING source_word_id`,
         [collectionId, dataset, sourceWordId, destinationCollectionId, destinationDataset, destinationSourceWordId, isRestore ? null : collectionId, isRestore ? null : dataset, isRestore ? null : sourceWordId]
       );
-      if (!inserted.rows.length) throw new Error("transfer_destination_duplicate");
+      if (!inserted.rows.length) {
+        throw apiFailure("Item already exists in destination collection", 409, "transfer_destination_duplicate");
+      }
       await client.query("DELETE FROM vocabulary_collection_item WHERE collection_id=$1 AND dataset=$2 AND source_word_id=$3", [collectionId, dataset, sourceWordId]);
       return { restored: isRestore, destinationCollectionId };
     });
@@ -633,7 +729,9 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
 
   async deleteItem(request, context) {
     const user = await verifiedVocabularyUser(headersOf(context));
-    if (!request.collectionId) throw apiFailure("Invalid item", 400, "invalid_item");
+    if (!UUID_PATTERN.test(request.collectionId) || (request.dataset !== undefined && request.dataset.length > 120)) {
+      throw apiFailure("Invalid item", 400, "invalid_item");
+    }
     const result = await db.query<{ source_word_id: number }>(
       `DELETE FROM vocabulary_collection_item i USING vocabulary_collection c
         WHERE i.collection_id=c.collection_id AND c.user_id=$1 AND i.collection_id=$2 AND i.source_word_id=$3 AND ($4::text IS NULL OR i.dataset=$4) RETURNING i.source_word_id`,
@@ -650,7 +748,9 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
       collectionId: delta.collectionId,
       dataset: delta.dataset,
       sourceWordId: delta.sourceWordId,
-      reviews: delta.reviews.map(({ id, reviewedAt, rating }) => ({ id, reviewedAt, rating })) as ReviewEvent[],
+      reviews: delta.reviews.length
+        ? (delta.reviews.map(({ id, reviewedAt, rating }) => ({ id, reviewedAt, rating })) as ReviewEvent[])
+        : undefined,
       lastReviewedAt: delta.lastReviewedAt && Number.isFinite(Date.parse(delta.lastReviewedAt))
         ? new Date(Math.min(Date.now(), Date.parse(delta.lastReviewedAt))).toISOString()
         : null,
@@ -658,7 +758,7 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
       correct: delta.correct,
       wrong: delta.wrong,
     }));
-    if (deltas.some((item) => !validReviewEvents(item.reviews) || !item.collectionId || !item.dataset ||
+    if (deltas.some((item) => !validReviewEvents(item.reviews) || !UUID_PATTERN.test(item.collectionId) || !item.dataset || item.dataset.length > 120 ||
         ![item.appearances, item.correct, item.wrong].every((value) => Number.isInteger(value) && value >= 0 && value <= 10000))) {
       throw apiFailure("Invalid stat deltas", 400, "invalid_stat_deltas");
     }

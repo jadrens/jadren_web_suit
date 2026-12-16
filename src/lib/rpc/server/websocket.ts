@@ -44,7 +44,10 @@ async function readBody(response: Response) {
 }
 
 /** Terminate WS on the same port; loopback dispatch keeps Next's request/cache context intact. */
-export function attachRpcWebSocket(server: Server, options: { upstreamOrigin: () => string }) {
+export function attachRpcWebSocket(
+  server: Server,
+  options: { upstreamOrigin: () => string; rejectUnknownUpgrades?: boolean },
+) {
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_FRAME_BYTES,
@@ -53,7 +56,10 @@ export function attachRpcWebSocket(server: Server, options: { upstreamOrigin: ()
   });
 
   const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-    if (request.url?.split("?")[0] !== RPC_WEBSOCKET_PATH) return;
+    if (request.url?.split("?")[0] !== RPC_WEBSOCKET_PATH) {
+      if (options.rejectUnknownUpgrades) rejectUpgrade(socket, 404, "Not Found");
+      return;
+    }
     if (request.url !== RPC_WEBSOCKET_PATH || !validWebSocketOrigin(request)) return rejectUpgrade(socket, 403, "Forbidden");
     const protocols = String(request.headers["sec-websocket-protocol"] ?? "").split(",").map((value) => value.trim());
     if (!protocols.includes(RPC_WEBSOCKET_PROTOCOL)) return rejectUpgrade(socket, 400, "Unsupported Protocol");

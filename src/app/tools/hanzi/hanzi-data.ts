@@ -326,15 +326,22 @@ export function formatCodepoint(codepoint: number): string {
 
 /** USourceData field 2 can hold several code points, or a U-source id for duplicates. */
 export function codepointCharacters(value: string): string[] {
-  return [...value.matchAll(/U\+([0-9A-F]{4,6})/g)].map((match) => String.fromCodePoint(Number.parseInt(match[1], 16)));
+  return [...value.matchAll(/U\+([0-9A-F]{4,6})/g)].flatMap((match) => {
+    const codepoint = Number.parseInt(match[1], 16);
+    return codepoint <= 0x10ffff ? [String.fromCodePoint(codepoint)] : [];
+  });
 }
 
 export function codepointFromText(value: string): number | null {
   const trimmed = value.trim();
   const prefixed = /^U\+([0-9A-Fa-f]{4,6})$/.exec(trimmed);
-  if (prefixed) return Number.parseInt(prefixed[1], 16);
+  if (prefixed) {
+    const codepoint = Number.parseInt(prefixed[1], 16);
+    return codepoint <= 0x10ffff ? codepoint : null;
+  }
   if (/^[0-9A-Fa-f]{4,6}$/.test(trimmed) && /[0-9]/.test(trimmed)) {
-    return Number.parseInt(trimmed, 16);
+    const codepoint = Number.parseInt(trimmed, 16);
+    return codepoint <= 0x10ffff ? codepoint : null;
   }
   return null;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef, useEffect } from "react";
 import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import CheckIcon from "@mui/icons-material/Check";
@@ -156,10 +156,36 @@ export default function CodeBlock({ children, className }: CodeBlockProps) {
     });
   }, [children, language, codeText, isDark]);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(codeText);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(codeText);
+      if (!mountedRef.current) return;
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 2000);
+    } catch {
+      // Clipboard write may fail in insecure contexts or when permission is denied.
+    }
   };
 
   return (
@@ -248,7 +274,7 @@ export default function CodeBlock({ children, className }: CodeBlockProps) {
         </Box>
         <Tooltip title={copied ? t.codeBlock.copied : t.codeBlock.copy}>
           <IconButton
-            onClick={handleCopy}
+            onClick={() => { void handleCopy(); }}
             size="small"
             sx={{
               color: "var(--code-muted)",
@@ -307,22 +333,27 @@ export default function CodeBlock({ children, className }: CodeBlockProps) {
 
         {/* code */}
         <Box
+          data-code-block=""
           sx={{
             flex: 1,
             p: 1.5,
             pl: 2,
             py: 1.5,
             overflowX: "auto",
-            "& .hljs": {
+            "&[data-code-block] code, & .hljs": {
+              display: "block",
               m: 0,
               p: 0,
               bgcolor: "transparent",
+              borderRadius: 0,
               fontFamily: "'JetBrains Mono', Consolas, 'Courier New', monospace",
               fontSize: "0.85rem",
               lineHeight: 1.6,
               whiteSpace: "pre-wrap",
               wordBreak: "break-all",
               color: "var(--code-text)",
+            },
+            "& .hljs": {
               "& .hljs-keyword": { color: "var(--code-keyword)" },
               "& .hljs-string": { color: "var(--code-string)" },
               "& .hljs-number": { color: "var(--code-number)" },

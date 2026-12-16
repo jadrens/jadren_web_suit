@@ -19,7 +19,12 @@ type PdfLib = typeof import("pdf-lib");
 
 let pdfLibPromise: Promise<PdfLib> | undefined;
 function loadPdfLib(): Promise<PdfLib> {
-  if (!pdfLibPromise) pdfLibPromise = import("pdf-lib");
+  if (!pdfLibPromise) {
+    pdfLibPromise = import("pdf-lib").catch((error) => {
+      pdfLibPromise = undefined;
+      throw error;
+    });
+  }
   return pdfLibPromise;
 }
 

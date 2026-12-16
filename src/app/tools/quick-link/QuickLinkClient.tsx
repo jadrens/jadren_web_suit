@@ -29,7 +29,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { Snackbar } from "@components/ui/feedback/toast";
+import { toast } from "@components/ui/feedback/toast";
 import AddLinkRoundedIcon from "@mui/icons-material/AddLinkRounded";
 import BlockRoundedIcon from "@mui/icons-material/BlockRounded";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
@@ -118,10 +118,10 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
   const [note, setNote] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState("");
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [selectedLink, setSelectedLink] = useState<QuickLink | null>(null);
   const [editDraft, setEditDraft] = useState<EditDraft | null>(null);
@@ -172,21 +172,27 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
     );
   }
 
+  function closeCreateDialog() {
+    if (creating) return;
+    setCreateOpen(false);
+    setCreateError(null);
+  }
+
   async function createLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const normalizedName = shortName.trim();
-    setError(null);
+    setCreateError(null);
 
     if (!SHORT_NAME_PATTERN.test(normalizedName)) {
-      setError(copy.invalidShortName);
+      setCreateError(copy.invalidShortName);
       return;
     }
     if (!validTargetUrl(targetUrl)) {
-      setError(copy.invalidTargetUrl);
+      setCreateError(copy.invalidTargetUrl);
       return;
     }
     if (note.length > 255) {
-      setError(copy.invalidNote);
+      setCreateError(copy.invalidNote);
       return;
     }
 
@@ -196,7 +202,7 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
       !Number.isFinite(expiration.getTime()) ||
       expiration.getTime() <= Date.now()
     ) {
-      setError(copy.invalidExpiration);
+      setCreateError(copy.invalidExpiration);
       return;
     }
 
@@ -213,13 +219,15 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
       if (!isCurrent()) return;
       listGuard.current.invalidate();
       setLinks((current) => [response.link, ...current.filter((item) => item.shortName !== response.link.shortName)]);
+      setRefreshedAt(Date.now());
       setShortName("");
       setTargetUrl("");
       setNote("");
       setExpiresAt("");
+      setCreateError(null);
       setCreateOpen(false);
     } catch (requestError) {
-      if (isCurrent()) setError(
+      if (isCurrent()) setCreateError(
         requestError instanceof ApiError && requestError.code === "quick_link_exists"
           ? copy.nameExists
           : requestError instanceof ApiError && requestError.code === "invalid_short_name"
@@ -237,9 +245,9 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
   async function copyLink(shortNameToCopy: string) {
     try {
       await navigator.clipboard.writeText(`${QUICK_LINK_BASE_URL}${shortNameToCopy}`);
-      if (isCurrent()) setToast(copy.copied);
+      if (isCurrent()) toast.success(copy.copied);
     } catch {
-      if (isCurrent()) setToast(copy.copyFailed);
+      if (isCurrent()) toast.error(copy.copyFailed);
     }
   }
 
@@ -305,8 +313,9 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
       if (!isCurrent()) return;
       listGuard.current.invalidate();
       replaceLink(response.link);
+      setRefreshedAt(Date.now());
       setEditDraft(null);
-      setToast(copy.updated);
+      toast.success(copy.updated);
     } catch (requestError) {
       if (isCurrent()) setEditError(
         requestError instanceof ApiError && requestError.code === "invalid_target_url"
@@ -335,7 +344,8 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
       if (!isCurrent()) return;
       listGuard.current.invalidate();
       replaceLink(response.link);
-      setToast(copy.disabled);
+      setRefreshedAt(Math.max(Date.now(), new Date(response.link.expiresAt).getTime()));
+      toast.success(copy.disabled);
     } catch {
       if (isCurrent()) setError(copy.updateFailed);
     } finally { release(); }
@@ -355,7 +365,7 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
       setLinks((current) =>
         current.filter((item) => item.shortName !== linkItem.shortName)
       );
-      setToast(copy.deleted);
+      toast.success(copy.deleted);
     } catch {
       if (isCurrent()) setError(copy.deleteFailed);
     } finally { release(); }
@@ -400,7 +410,7 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
         ) : (
           <Stack spacing={2.5}>
             {error ? <Alert severity="error" onClose={() => setError(null)}>{error}</Alert> : null}
-            <Button disabled={mutationPending} startIcon={<AddLinkRoundedIcon />} variant="contained" onClick={() => { setError(null); setCreateOpen(true); }} sx={{ alignSelf: "flex-start" }}>{copy.createTitle}</Button>
+            <Button disabled={mutationPending} startIcon={<AddLinkRoundedIcon />} variant="contained" onClick={() => { setCreateError(null); setCreateOpen(true); }} sx={{ alignSelf: "flex-start" }}>{copy.createTitle}</Button>
 
             <Box>
               <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1 }}>{copy.listTitle}</Typography>
@@ -472,13 +482,13 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
         )}
       </Box>
 
-      <Dialog open={createOpen} onClose={() => !creating && setCreateOpen(false)} fullWidth maxWidth="sm">
+      <Dialog open={createOpen} onClose={closeCreateDialog} fullWidth maxWidth="sm">
         <Box component="form" onSubmit={createLink} noValidate>
           <DialogTitle>{copy.createTitle}</DialogTitle>
           <DialogContent sx={{ pointerEvents: mutationPending ? "none" : undefined }}>
             <fieldset disabled={mutationPending} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <Stack spacing={2} sx={{ pt: 1 }}>
-              {error ? <Alert severity="error" onClose={() => setError(null)}>{error}</Alert> : null}
+              {createError ? <Alert severity="error" onClose={() => setCreateError(null)}>{createError}</Alert> : null}
               <TextField
                 label={copy.shortName}
                 value={shortName}
@@ -519,7 +529,7 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
             </Stack>
           </fieldset></DialogContent>
           <DialogActions>
-            <Button onClick={() => setCreateOpen(false)} disabled={creating}>{copy.cancel}</Button>
+            <Button onClick={closeCreateDialog} disabled={creating}>{copy.cancel}</Button>
             <Button type="submit" variant="contained" disabled={creating}>{creating ? copy.creating : copy.create}</Button>
           </DialogActions>
         </Box>
@@ -586,7 +596,6 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
       </Dialog>
 
       <Footer />
-      <Snackbar open={Boolean(toast)} autoHideDuration={2200} onClose={() => setToast("")} message={toast} />
     </div>
   );
 }

@@ -11,20 +11,27 @@ interface VerifyEmailPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
+const MAX_DATE_MS = 8.64e15;
+
+function parseValidTimestamp(raw?: string): number | null {
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 && Math.abs(parsed) <= MAX_DATE_MS
+    ? parsed
+    : null;
+}
+
 export default async function VerifyEmailPage({ searchParams }: VerifyEmailPageProps) {
   const params = await searchParams;
   const first = (value?: string | string[]) => Array.isArray(value) ? value[0] : value;
   const sent = first(params.sent) === "1";
-  const parsedSentAt = Number(first(params.sentAt));
-  const parsedExpiresAt = Number(first(params.expiresAt));
 
   return (
     <AccountProviders>
       <VerifyEmailClient
         initialEmail={first(params.email) ?? ""}
         initiallySent={sent}
-        initialSentAt={sent && Number.isFinite(parsedSentAt) && parsedSentAt > 0 ? parsedSentAt : null}
-        initialExpiresAt={sent && Number.isFinite(parsedExpiresAt) && parsedExpiresAt > 0 ? parsedExpiresAt : null}
+        initialSentAt={sent ? parseValidTimestamp(first(params.sentAt)) : null}
+        initialExpiresAt={sent ? parseValidTimestamp(first(params.expiresAt)) : null}
       />
     </AccountProviders>
   );

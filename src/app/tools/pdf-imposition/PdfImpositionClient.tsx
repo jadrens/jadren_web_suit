@@ -57,12 +57,21 @@ type PreviewState =
   | { kind: "message"; text: string; error: boolean }
   | { kind: "plan"; entry: FileEntry; volumes: Volume[] };
 
+function parseSplitEvery(text: string): number {
+  const trimmed = text.trim();
+  if (!/^\d+$/.test(trimmed)) return -1;
+  const value = Number(trimmed);
+  return value > 0 && Number.isSafeInteger(value) ? value : -1;
+}
+
 function parseSplitPoints(text: string): number[] {
-  return text
-    .split(/[\s,，、;；]+/)
-    .filter(Boolean)
-    .map(Number)
-    .filter((n) => Number.isFinite(n));
+  const tokens = text.split(/[\s,，、;；]+/).filter(Boolean);
+  if (tokens.length === 0) return [-1];
+  return tokens.map((token) => {
+    if (!/^\d+$/.test(token)) return -1;
+    const value = Number(token);
+    return value > 0 && Number.isSafeInteger(value) ? value : -1;
+  });
 }
 
 export default function PdfImpositionClient() {
@@ -93,7 +102,7 @@ export default function PdfImpositionClient() {
       rtl,
       pageNumbers,
       sheetLabels,
-      splitEvery: layout === "single_fold" || splitMode !== "every" ? 0 : Number.parseInt(splitEveryInput, 10) || 0,
+      splitEvery: layout === "single_fold" || splitMode !== "every" ? 0 : parseSplitEvery(splitEveryInput),
       splitAt: layout === "single_fold" || splitMode !== "custom" ? [] : parseSplitPoints(splitAtInput),
     }),
     [layout, rtl, pageNumbers, sheetLabels, splitMode, splitEveryInput, splitAtInput],
@@ -154,9 +163,8 @@ export default function PdfImpositionClient() {
   }
 
   function removeFile(id: number) {
-    const next = files.filter((f) => f.id !== id);
-    setFiles(next);
-    if (selectedId === id) setSelectedId(next.length ? next[0].id : null);
+    setFiles((prev) => prev.filter((f) => f.id !== id));
+    setSelectedId((current) => (current === id ? null : current));
   }
 
   async function run() {
@@ -182,7 +190,8 @@ export default function PdfImpositionClient() {
     }
   }
 
-  const entry = files.find((f) => f.id === selectedId) ?? null;
+  const effectiveSelectedId = files.some((f) => f.id === selectedId) ? selectedId : (files[0]?.id ?? null);
+  const entry = files.find((f) => f.id === effectiveSelectedId) ?? null;
   let preview: PreviewState;
   if (!entry) {
     preview = { kind: "empty" };
@@ -310,7 +319,7 @@ export default function PdfImpositionClient() {
                     ) : (
                       <Stack spacing={0.75}>
                         {files.map((f) => {
-                          const selected = f.id === selectedId;
+                          const selected = f.id === effectiveSelectedId;
                           return (
                             <Box
                               key={f.id}
@@ -391,42 +400,53 @@ export default function PdfImpositionClient() {
                     <FormLabel component="legend" sx={{ fontSize: "0.875rem", fontWeight: 600, color: "text.primary", mb: 0.5 }}>
                       {s.splitTitle}
                     </FormLabel>
-                    <Stack spacing={0.25}>
+                    <RadioGroup value={splitMode} onChange={(event) => setSplitMode(event.target.value as SplitMode)}>
                       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, flexWrap: "wrap" }}>
-                        <Radio size="small" checked={splitMode === "every"} onChange={() => setSplitMode("every")} disabled={splitDisabled} />
-                        <Typography variant="body2">{s.splitEvery}</Typography>
+                        <FormControlLabel
+                          value="every"
+                          control={<Radio size="small" />}
+                          disabled={splitDisabled}
+                          sx={{ mr: 0.5 }}
+                          label={<Typography variant="body2">{s.splitEvery}</Typography>}
+                        />
                         {splitMode === "every" ? (
                           <TextField
                             type="number"
                             size="small"
                             value={splitEveryInput}
                             onChange={(event) => setSplitEveryInput(event.target.value)}
+                            disabled={splitDisabled}
                             slotProps={{ htmlInput: { min: 4, step: 4, "aria-label": s.splitEvery } }}
                             sx={{ width: 96 }}
                           />
                         ) : null}
                         <Typography variant="body2">{s.splitEveryUnit}</Typography>
                       </Box>
-                      <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                        <Radio size="small" checked={splitMode === "custom"} onChange={() => setSplitMode("custom")} disabled={splitDisabled} />
-                        <Typography variant="body2">{s.splitCustom}</Typography>
-                      </Box>
+                      <FormControlLabel
+                        value="custom"
+                        control={<Radio size="small" />}
+                        disabled={splitDisabled}
+                        label={<Typography variant="body2">{s.splitCustom}</Typography>}
+                      />
                       {splitMode === "custom" ? (
                         <TextField
                           size="small"
                           fullWidth
                           value={splitAtInput}
                           onChange={(event) => setSplitAtInput(event.target.value)}
+                          disabled={splitDisabled}
                           placeholder={s.splitCustomPlaceholder}
                           slotProps={{ htmlInput: { "aria-label": s.splitCustom } }}
-                          sx={{ pl: 4, mt: 0.5 }}
+                          sx={{ pl: 4, mt: 0.5, mb: 0.5 }}
                         />
                       ) : null}
-                      <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                        <Radio size="small" checked={splitMode === "none"} onChange={() => setSplitMode("none")} disabled={splitDisabled} />
-                        <Typography variant="body2">{s.splitNone}</Typography>
-                      </Box>
-                    </Stack>
+                      <FormControlLabel
+                        value="none"
+                        control={<Radio size="small" />}
+                        disabled={splitDisabled}
+                        label={<Typography variant="body2">{s.splitNone}</Typography>}
+                      />
+                    </RadioGroup>
                     <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
                       {splitDisabled ? s.splitDisabled : s.splitHint}
                     </Typography>

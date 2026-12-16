@@ -3,6 +3,22 @@ import { bearerToken, verifyAccessToken } from "@lib/auth/jwt";
 import type { Locale } from "./posts";
 import { replaceTags } from "./replace-tags";
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type WorkflowErrorCode = "invalid_request" | "not_found" | "conflict";
+
+export class WorkflowError extends Error {
+  readonly status: 400 | 404 | 409;
+  readonly code: WorkflowErrorCode;
+
+  constructor(message: string, status: 400 | 404 | 409, code?: WorkflowErrorCode) {
+    super(message);
+    this.name = "WorkflowError";
+    this.status = status;
+    this.code = code ?? (status === 404 ? "not_found" : status === 400 ? "invalid_request" : "conflict");
+  }
+}
+
 export interface EditorArticle {
   pendingId: string | null;
   postId: string | null;
@@ -113,22 +129,22 @@ export function parseArticleInput(value: unknown): ArticleInput {
   const body = value as Record<string, unknown> | null;
   const text = (key: string, max: number, required = false) => {
     const result = typeof body?.[key] === "string" ? body[key].trim() : "";
-    if ((required && !result) || result.length > max) throw new Error(`Invalid ${key}`);
+    if ((required && !result) || result.length > max) throw new WorkflowError(`Invalid ${key}`, 400);
     return result;
   };
   const nullableId = (key: string) => {
     const result = body?.[key];
     if (result === undefined || result === null || result === "") return null;
-    if (typeof result !== "string" || !/^[0-9a-f-]{36}$/i.test(result)) throw new Error(`Invalid ${key}`);
+    if (typeof result !== "string" || !UUID_PATTERN.test(result)) throw new WorkflowError(`Invalid ${key}`, 400);
     return result;
   };
   const locale = body?.locale;
-  if (locale !== "en" && locale !== "zh") throw new Error("Invalid locale");
+  if (locale !== "en" && locale !== "zh") throw new WorkflowError("Invalid locale", 400);
   const slug = text("slug", 160, true).toLowerCase();
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error("Invalid slug");
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new WorkflowError("Invalid slug", 400);
   const rawTags = Array.isArray(body?.tags) ? body.tags : [];
   const tags = [...new Set(rawTags.map((tag) => String(tag).trim()).filter(Boolean))];
-  if (tags.length > 20 || tags.some((tag) => tag.length > 50)) throw new Error("Invalid tags");
+  if (tags.length > 20 || tags.some((tag) => tag.length > 50)) throw new WorkflowError("Invalid tags", 400);
   return {
     pendingId: nullableId("pendingId"),
     postId: nullableId("postId"),
@@ -279,14 +295,14 @@ export async function saveDraft(userId: string, isAdmin: boolean, input: Article
           RETURNING pending_id`,
         [pendingId, userId, input.locale, input.slug, input.title, input.description, input.content, isAdmin]
       );
-      if (!result.rows[0]) throw new Error("Draft not found");
+      if (!result.rows[0]) throw new WorkflowError("Draft not found", 404);
     } else {
       if (input.postId) {
         const owned = await client.query<{ post_id: string }>(
           "SELECT post_id FROM blog_post WHERE post_id = $1",
           [input.postId]
         );
-        if (!owned.rows[0]) throw new Error("Article not found");
+        if (!owned.rows[0]) throw new WorkflowError("Article not found", 404);
       }
       pendingId = crypto.randomUUID();
       await client.query(
@@ -318,7 +334,7 @@ export async function publishDraft(pendingId: string) {
       [pendingId]
     );
     const draft = result.rows[0];
-    if (!draft) throw new Error("Draft not found");
+    if (!draft) throw new WorkflowError("Draft not found", 404);
     const tags = await client.query<{ tag: string }>(
       "SELECT tag FROM blog_post_pending_tag WHERE pending_id = $1 ORDER BY tag",
       [pendingId]
@@ -332,7 +348,7 @@ export async function publishDraft(pendingId: string) {
           RETURNING post_id`,
         [postId, draft.author_id, draft.locale, draft.slug, draft.title, draft.description, draft.content]
       );
-      if (!updated.rows[0]) throw new Error("Article not found");
+      if (!updated.rows[0]) throw new WorkflowError("Article not found", 404);
     } else {
       await client.query(
         `INSERT INTO blog_post
@@ -405,7 +421,7 @@ export async function forkDraft(adminId: string, pendingId: string) {
       [pendingId]
     );
     const source = sourceResult.rows[0];
-    if (!source) throw new Error("Draft not found");
+    if (!source) throw new WorkflowError("Draft not found", 404);
 
     const existing = await client.query<{ pending_id: string }>(
       `SELECT pending_id FROM blog_post_pending
@@ -436,7 +452,7 @@ export async function forkDraft(adminId: string, pendingId: string) {
         [adminId, source.post_id, source.locale, source.slug]
       );
       if (concurrent.rows[0]) return concurrent.rows[0].pending_id;
-      throw new Error("Unable to fork pending submission");
+      throw new WorkflowError("Unable to fork pending submission", 409);
     }
     await client.query(
       `INSERT INTO blog_post_pending_tag (pending_id, tag)
@@ -458,7 +474,7 @@ export async function forkPublishedArticle(adminId: string, postId: string) {
       [postId]
     );
     const source = sourceResult.rows[0];
-    if (!source) throw new Error("Article not found");
+    if (!source) throw new WorkflowError("Article not found", 404);
 
     const existing = await client.query<{ pending_id: string }>(
       `SELECT pending_id FROM blog_post_pending
@@ -489,7 +505,7 @@ export async function forkPublishedArticle(adminId: string, postId: string) {
         [postId, adminId, source.locale, source.slug]
       );
       if (concurrent.rows[0]) return concurrent.rows[0].pending_id;
-      throw new Error("Unable to fork article");
+      throw new WorkflowError("Unable to fork article", 409);
     }
     await client.query(
       `INSERT INTO blog_post_pending_tag (pending_id, tag)
@@ -506,7 +522,7 @@ export async function deletePublishedArticle(
   reason: string
 ): Promise<DeletedPublishedArticle> {
   const normalizedReason = reason.trim();
-  if (!normalizedReason || normalizedReason.length > 2000) throw new Error("Invalid deletion reason");
+  if (!normalizedReason || normalizedReason.length > 2000) throw new WorkflowError("Invalid deletion reason", 400);
   return withTransaction(async (client) => {
     const result = await client.query<{
       post_id: string; author_id: string | null; email: string | null;
@@ -520,12 +536,12 @@ export async function deletePublishedArticle(
       [postId]
     );
     const article = result.rows[0];
-    if (!article) throw new Error("Article not found");
+    if (!article) throw new WorkflowError("Article not found", 404);
     const pending = await client.query<{ pending_id: string }>(
       "SELECT pending_id FROM blog_post_pending WHERE post_id = $1 LIMIT 1",
       [postId]
     );
-    if (pending.rows[0]) throw new Error("Delete pending drafts before deleting the published article");
+    if (pending.rows[0]) throw new WorkflowError("Delete pending drafts before deleting the published article", 409);
     await client.query("DELETE FROM blog_post WHERE post_id = $1", [postId]);
     return {
       postId: article.post_id,
@@ -541,7 +557,7 @@ export async function deletePublishedArticle(
 
 export async function rejectDraft(adminId: string, pendingId: string, reason: string): Promise<RejectedDraft> {
   const normalizedReason = reason.trim();
-  if (!normalizedReason || normalizedReason.length > 2000) throw new Error("Invalid rejection reason");
+  if (!normalizedReason || normalizedReason.length > 2000) throw new WorkflowError("Invalid rejection reason", 400);
   return withTransaction(async (client) => {
     const result = await client.query<{
       pending_id: string; author_id: string; email: string; locale: Locale;
@@ -555,7 +571,7 @@ export async function rejectDraft(adminId: string, pendingId: string, reason: st
       [pendingId]
     );
     const draft = result.rows[0];
-    if (!draft) throw new Error("Draft not found");
+    if (!draft) throw new WorkflowError("Draft not found", 404);
     const rejectionId = crypto.randomUUID();
     await client.query(
       `INSERT INTO blog_post_rejection

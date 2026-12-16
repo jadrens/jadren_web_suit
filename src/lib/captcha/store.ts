@@ -57,7 +57,8 @@ export function createCaptchaStore(options: {
       ip_hash BLOB NOT NULL,
       answer_hash BLOB NOT NULL,
       issued_at INTEGER NOT NULL,
-      expires_at INTEGER NOT NULL
+      expires_at INTEGER NOT NULL,
+      consumed_at INTEGER
     );
     CREATE INDEX IF NOT EXISTS captcha_challenge_ip_idx ON captcha_challenge (ip_hash, issued_at);
     CREATE TABLE IF NOT EXISTS auth_request_monitor (
@@ -67,9 +68,13 @@ export function createCaptchaStore(options: {
     );
     CREATE INDEX IF NOT EXISTS auth_request_monitor_ip_idx ON auth_request_monitor (ip_hash, occurred_at);
   `);
+  const challengeColumns = db.query<{ name: string }, []>("PRAGMA table_info(captcha_challenge)").all();
+  if (!challengeColumns.some((column) => column.name === "consumed_at")) {
+    db.run("ALTER TABLE captcha_challenge ADD COLUMN consumed_at INTEGER");
+  }
 
   const pruneChallenges = db.query<never, [number, number]>(
-    "DELETE FROM captcha_challenge WHERE expires_at < ? AND issued_at < ?"
+    "DELETE FROM captcha_challenge WHERE issued_at < ? AND (expires_at < ? OR consumed_at IS NOT NULL)"
   );
   const countIssued = db.query<{ count: number }, [Uint8Array, number]>(
     "SELECT COUNT(*) AS count FROM captcha_challenge WHERE ip_hash = ? AND issued_at >= ?"
@@ -77,8 +82,8 @@ export function createCaptchaStore(options: {
   const insertChallenge = db.query<never, [string, Uint8Array, Uint8Array, number, number]>(
     "INSERT INTO captcha_challenge (id, ip_hash, answer_hash, issued_at, expires_at) VALUES (?, ?, ?, ?, ?)"
   );
-  const takeChallenge = db.query<{ ip_hash: Uint8Array; answer_hash: Uint8Array; expires_at: number }, [string]>(
-    "DELETE FROM captcha_challenge WHERE id = ? RETURNING ip_hash, answer_hash, expires_at"
+  const takeChallenge = db.query<{ answer_hash: Uint8Array; expires_at: number }, [number, string, Uint8Array]>(
+    "UPDATE captcha_challenge SET consumed_at = ? WHERE id = ? AND ip_hash = ? AND consumed_at IS NULL RETURNING answer_hash, expires_at"
   );
   const pruneRequests = db.query<never, [number]>("DELETE FROM auth_request_monitor WHERE occurred_at < ?");
   const countRequests = db.query<{ count: number }, [Uint8Array, number]>(
@@ -88,10 +93,10 @@ export function createCaptchaStore(options: {
     "INSERT INTO auth_request_monitor (ip_hash, occurred_at) VALUES (?, ?)"
   );
 
-  // Issued rows outlive their expiry until the issue window passes, so the
-  // per-address issue count also covers expired challenges.
+  // Issued rows outlive both expiry and consumption until the issue window passes,
+  // so per-address rate limiting covers expired and consumed challenges alike.
   const reserveIssue = db.transaction((ipHash: Uint8Array, id: string, answerHash: Uint8Array, now: number) => {
-    pruneChallenges.run(now, now - ISSUE_WINDOW_MS);
+    pruneChallenges.run(now - ISSUE_WINDOW_MS, now);
     if ((countIssued.get(ipHash, now - ISSUE_WINDOW_MS)?.count ?? 0) >= ISSUE_LIMIT) return false;
     insertChallenge.run(id, ipHash, answerHash, now, now + CAPTCHA_LIFETIME_MS);
     return true;
@@ -101,12 +106,13 @@ export function createCaptchaStore(options: {
     const dot = solution.indexOf(".");
     if (dot <= 0 || solution.length > 128) return false;
     const id = solution.slice(0, dot);
-    // Taking the row makes every challenge single-use, right or wrong.
-    const row = takeChallenge.get(id);
+    // Marking consumed_at makes every challenge single-use for its owning IP
+    // without removing it from the issuance rate-limit window.
+    const row = takeChallenge.get(now, id, ipHash);
     if (!row || row.expires_at < now) return false;
     const expected = Buffer.from(row.answer_hash);
     const actual = hash(`${id}:${normalizeAnswer(solution.slice(dot + 1))}`);
-    return timingSafeEqual(Buffer.from(row.ip_hash), ipHash) && timingSafeEqual(expected, actual);
+    return timingSafeEqual(expected, actual);
   };
 
   const checkSolution = db.transaction((ipHash: Uint8Array, solution: string, now: number) => solves(ipHash, solution, now));

@@ -46,11 +46,18 @@ export function readGlobalLocale(): GlobalLocale {
   return normalizeGlobalLocale(navigator.language);
 }
 
+function isValidCookieDomain(hostname: string): boolean {
+  if (!hostname || hostname.includes(":") || hostname.toLowerCase() === "localhost") return false;
+  if (/^\d+(?:\.\d+)*$/.test(hostname)) return false;
+  const labels = hostname.split(".");
+  return labels.length >= 2 && labels.every((label) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label));
+}
+
 export function writeGlobalLocale(locale: GlobalLocale) {
   try { localStorage.setItem(STORAGE_KEY, locale); } catch { /* cookie still persists the preference */ }
 
   const baseHostname = getBaseHostname(window.location.hostname);
-  const domain = baseHostname ? `; Domain=${baseHostname}` : "";
+  const domain = isValidCookieDomain(baseHostname) ? `; Domain=${baseHostname}` : "";
   const secure = window.location.protocol === "https:" ? "; Secure" : "";
   document.cookie = `${STORAGE_KEY}=${locale}; Path=/; Max-Age=${COOKIE_MAX_AGE}; SameSite=Lax${domain}${secure}`;
 }
