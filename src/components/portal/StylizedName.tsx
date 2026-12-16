@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Typography } from "@mui/material";
+import { Box } from "@mui/material";
 import { useI18n } from "@lib/i18n/portal";
 
 const PART1_COLORS = [
@@ -124,40 +124,6 @@ export default function StylizedName() {
         </span>
         <CalicoPawIcon />
       </Box>
-
-      <Typography
-        component="p"
-        sx={{
-          m: 0,
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 1,
-          px: 2.25,
-          py: 0.65,
-          borderRadius: "999px",
-          fontSize: { xs: "0.92rem", sm: "1rem" },
-          fontWeight: 500,
-          letterSpacing: "0.03em",
-          color: "text.secondary",
-          fontFamily:
-            "var(--font-nunito), 'MiSans', var(--font-inter), system-ui, sans-serif",
-          bgcolor: "rgba(236, 154, 90, 0.09)",
-          border: "1px solid rgba(236, 154, 90, 0.22)",
-          backdropFilter: "blur(6px)",
-          "html[data-theme='dark'] &": {
-            bgcolor: "rgba(236, 154, 90, 0.12)",
-            borderColor: "rgba(236, 154, 90, 0.26)",
-          },
-        }}
-      >
-        <Box component="span" aria-hidden="true" sx={{ color: "#ec9a5a", fontSize: "0.85em" }}>
-          ✦
-        </Box>
-        <span>{t.stylizedName.subtitle}</span>
-        <Box component="span" aria-hidden="true" sx={{ color: "#f0a390", fontSize: "0.85em" }}>
-          ✦
-        </Box>
-      </Typography>
     </Box>
   );
 }
