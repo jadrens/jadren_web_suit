@@ -49,7 +49,6 @@ export const zh: TranslationKeys = {
   stylizedName: {
     part1: "这里是",
     part2: "小三花哦！",
-    subtitle: "一位在读高中生的个人网站",
   },
   toolPortal: {
     title: "在线工具",

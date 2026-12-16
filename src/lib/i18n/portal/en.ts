@@ -47,7 +47,6 @@ export const en = {
   stylizedName: {
     part1: "This is ",
     part2: "Calicoie!",
-    subtitle: "A high school student's personal website",
   },
   toolPortal: {
     title: "Online Tools",
