@@ -1,7 +1,7 @@
 import { GITHUB_REPO_BRANCH, GITHUB_REPO_URL } from "@lib/github";
 
 const SITE_CONFIG = {
-  baseUrl: "https://jadren.me",
+  baseUrl: "https://calico.moe",
   siteName: "jadren",
   description: "Useful online tools",
   githubRepo: GITHUB_REPO_URL,

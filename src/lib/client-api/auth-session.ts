@@ -39,7 +39,7 @@ interface JwtTiming {
 function clearLegacyCookie() {
   if (!document.cookie.includes(`${LEGACY_COOKIE_KEY}=`)) return;
   const hostname = window.location.hostname;
-  const domains = ["jadren.me", "jadren.cn", "jadren.debug"].filter(
+  const domains = ["calico.moe", "jadren.me", "jadren.cn", "jadren.debug"].filter(
     (domain) => hostname === domain || hostname.endsWith(`.${domain}`)
   );
   for (const domain of [...domains.map((item) => `; Domain=.${item}`), ""]) {

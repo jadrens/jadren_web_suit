@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Website: [jadren.me](https://jadren.me)
+Website: [calico.moe](https://calico.moe)
 
 An integrated personal web platform powered by Next.js, combining a bilingual blog, community publishing, online utilities, English-learning tools, and reminders under one domain and account system.
 
@@ -185,7 +185,7 @@ Protobuf RPC over `/rpc/ws`. Keep WebSocket upgrade headers enabled in the proxy
 running `next dev` or `next start` directly bypasses this transport. See
 [`docs/tool/rpc-api.md`](docs/tool/rpc-api.md) for protocol and auth-cookie details.
 
-GitHub Actions builds the application and uploads one release archive (tracked source plus the build) to the server, where [`deploy/install-release.sh`](deploy/install-release.sh) installs dependencies, applies the database schema, runs `scripts/deploy/` tasks in order, installs service units, swaps the release in (keeping `.data/` and the previous release), and performs a health check. Servers never contact GitHub: dependencies come from the npm mirror pinned in `bun.lock`, and Bun is downloaded from mirrors (npmmirror and the gh.koi.ci GitHub proxy for CN) and checked against a pinned SHA-256. Deployment is disabled by default. Set the repository variable `DEPLOY_ENABLED=true`, then run the **Deploy** workflow manually and pick a target: `global` deploys `main` to jadren.me (environment `production-global`), `cn` deploys `main-cn` to jadren.cn (environment `production-cn`). Each environment holds its complete set of secrets (application and `SSH_*`); repository-level secrets are not used. Day-to-day work happens on `dev`; `main-cn` carries the CN-only patch (domain, ICP filing number, removed services) on top of `main`. Tasks must be safe to retry, and `database/schema.sql` must always describe the final database state.
+GitHub Actions builds the application and uploads one release archive (tracked source plus the build) to the server, where [`deploy/install-release.sh`](deploy/install-release.sh) installs dependencies, applies the database schema, runs `scripts/deploy/` tasks in order, installs service units, swaps the release in (keeping `.data/` and the previous release), and performs a health check. Servers never contact GitHub: dependencies come from the npm mirror pinned in `bun.lock`, and Bun is downloaded from mirrors (npmmirror and the gh.koi.ci GitHub proxy for CN) and checked against a pinned SHA-256. Deployment is disabled by default. Set the repository variable `DEPLOY_ENABLED=true`, then run the **Deploy** workflow manually and pick a target: `global` deploys `main` to calico.moe (environment `production-global`), `cn` deploys `main-cn` to jadren.cn (environment `production-cn`). Each environment holds its complete set of secrets (application and `SSH_*`); repository-level secrets are not used. Day-to-day work happens on `dev`; `main-cn` carries the CN-only patch (domain, ICP filing number, removed services) on top of `main`. Tasks must be safe to retry, and `database/schema.sql` must always describe the final database state.
 
 ## License
 

@@ -14,7 +14,7 @@ map $http_upgrade $connection_upgrade {
 server {
     listen 80;
     listen [::]:80;
-    server_name jadren.me;
+    server_name calico.moe;
 
     # If Cloudflare proxies the site, uncomment and list its ranges
     # (https://www.cloudflare.com/ips/) so $remote_addr, and therefore
@@ -48,6 +48,6 @@ server {
 server {
     listen 80;
     listen [::]:80;
-    server_name blog.jadren.me tool.jadren.me;
-    return 308 $scheme://jadren.me$request_uri;
+    server_name www.calico.moe;
+    return 308 $scheme://calico.moe$request_uri;
 }

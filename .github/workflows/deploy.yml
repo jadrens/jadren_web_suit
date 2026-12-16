@@ -1,7 +1,7 @@
 name: Deploy
 
 # Manual only. Each target deploys its own release branch:
-#   global -> main    (jadren.me, GitHub environment "production-global")
+#   global -> main    (calico.moe, GitHub environment "production-global")
 #   cn     -> main-cn (jadren.cn, GitHub environment "production-cn")
 # Each environment holds its complete set of secrets (application + SSH_*);
 # nothing is read from repository-level secrets, so a missing value fails the
@@ -39,7 +39,7 @@ jobs:
       DEPLOY_PATH: /home/dragonren/service/web/jadren_web_suit
       ARCHIVE_NAME: jadren-web-suit-release.tar.gz
       DEPLOY_BRANCH: ${{ inputs.target == 'cn' && 'main-cn' || 'main' }}
-      SITE_HOST: ${{ inputs.target == 'cn' && 'jadren.cn' || 'jadren.me' }}
+      SITE_HOST: ${{ inputs.target == 'cn' && 'jadren.cn' || 'calico.moe' }}
       BUN_VERSION: 1.4.0
       # sha256 of bun-linux-x64.zip for BUN_VERSION (from the release's SHASUMS256.txt).
       BUN_SHA256: 2d03fb5fb83ac8b567aca0a281b2ce1a1a19d488f56c2968d88c3f25e92fe452
