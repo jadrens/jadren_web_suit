@@ -9,6 +9,7 @@ import {
   Divider, IconButton, InputAdornment, Stack, TextField, Tooltip, Typography,
 } from "@mui/material";
 import BookmarkAddRoundedIcon from "@mui/icons-material/BookmarkAddRounded";
+import BookmarksRoundedIcon from "@mui/icons-material/BookmarksRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import MicRoundedIcon from "@mui/icons-material/MicRounded";
 import StopCircleRoundedIcon from "@mui/icons-material/StopCircleRounded";
@@ -313,9 +314,93 @@ export function DictionaryLookup({ initialWord = "", embedded = false }: { initi
     return [...groups.entries()];
   }, [result]);
 
+  const outlineSections = useMemo(() => {
+    if (!result) return [];
+    const items: Array<{
+      id: string;
+      label: string;
+      count?: number;
+      dotColor: string;
+      subItems: Array<{ id: string; label: string }>;
+    }> = [
+      {
+        id: "overview",
+        label: zh ? "词条概览" : "Overview",
+        dotColor: "text.secondary",
+        subItems: [],
+      },
+      ...groupedSenses.map(([pos, senses]) => ({
+        id: `pos:${pos}`,
+        label: POS[pos]?.[locale] || pos,
+        count: senses.length,
+        dotColor: POS_COLORS[pos] && POS_COLORS[pos] !== "default" ? `${POS_COLORS[pos]}.main` : "text.secondary",
+        subItems: senses.map((sense, index) => ({
+          id: `sense:${sense.key}`,
+          label: `${sense.number || index + 1}. ${(sense.definition_zh || sense.definition_en || "").trim()}`.trim(),
+        })),
+      })),
+    ];
+    const phrases = result.entry.phrases || [];
+    if (phrases.length > 0) {
+      items.push({
+        id: "phrases",
+        label: copy.phrases,
+        count: phrases.length,
+        dotColor: "warning.main",
+        subItems: phrases.map(phrase => ({
+          id: `phrase:${phrase.key}`,
+          label: cleanDisplayWord(phrase.display_phrase || phrase.phrase),
+        })),
+      });
+    }
+    return items;
+  }, [copy.phrases, groupedSenses, locale, result, zh]);
+
+  const [activeSection, setActiveSection] = useState("overview");
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const jumpToSection = (id: string) => {
+    const target = containerRef.current?.querySelector<HTMLElement>(`[data-dict-target="${CSS.escape(id)}"]`);
+    if (!target) return;
+    setActiveSection(id);
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  useEffect(() => {
+    if (!result || !outlineSections.length) return;
+    const container = containerRef.current;
+    if (!container) return;
+    let scrollRoot: HTMLElement | null = null;
+    let node = container.parentElement;
+    while (node) {
+      const overflowY = window.getComputedStyle(node).overflowY;
+      if (overflowY === "auto" || overflowY === "scroll") {
+        scrollRoot = node;
+        break;
+      }
+      node = node.parentElement;
+    }
+    const observed = Array.from(container.querySelectorAll<HTMLElement>("[data-dict-section]"));
+    if (!observed.length) return;
+    const observer = new IntersectionObserver(
+      entries => {
+        const visible = entries
+          .filter(entry => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        const topId = visible[0]?.target.getAttribute("data-dict-section");
+        if (topId) setActiveSection(topId);
+      },
+      { root: scrollRoot, rootMargin: "-12% 0px -68% 0px", threshold: 0 },
+    );
+    for (const element of observed) observer.observe(element);
+    return () => observer.disconnect();
+  }, [outlineSections, result]);
+
+  const sectionScrollMargin = embedded ? 2 : 11;
+
   return <>
-    <Box component={embedded ? "div" : "main"} className={embedded ? undefined : "page-below-navbar"} sx={{ flex: 1, px: embedded ? 0 : 3, py: embedded ? 0 : { xs: 5, md: 8 } }}>
-      <Box sx={{ width: "100%", maxWidth: embedded ? "100%" : 900, mx: "auto" }}>
+    <Box ref={containerRef} component={embedded ? "div" : "main"} className={embedded ? undefined : "page-below-navbar"} sx={{ flex: 1, px: embedded ? 0 : 3, py: embedded ? 0 : { xs: 5, md: 8 } }}>
+      <Box sx={{ width: "100%", maxWidth: embedded ? "100%" : 1060, mx: "auto" }}>
         {!embedded && <BackToEnglishLearner sx={{ mb: 2 }} />}
         <Box component="form" onSubmit={submit} sx={{ mb: embedded ? 2.5 : 4 }}>
           <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
@@ -352,8 +437,137 @@ export function DictionaryLookup({ initialWord = "", embedded = false }: { initi
           <Typography color="text.secondary">{copy.startHint}</Typography>
         </CardContent></Card>}
 
-        {result && <Stack spacing={2.5}>
-          <Card variant="outlined" sx={{ borderRadius: 3, overflow: "hidden" }}><CardContent sx={{ p: { xs: 2.5, sm: 3.5 } }}>
+        {result && <Box sx={{ display: { xs: "block", md: "grid" }, gridTemplateColumns: { md: "196px minmax(0, 1fr)" }, gap: 2.5, alignItems: "start" }}>
+          <Box
+            component="nav"
+            aria-label={zh ? "词条目录书签" : "Entry bookmarks"}
+            sx={{
+              display: { xs: "flex", md: "none" },
+              gap: 0.75,
+              overflowX: "auto",
+              pb: 1.25,
+              mb: 1.5,
+              position: "sticky",
+              top: embedded ? -16 : 64,
+              zIndex: 2,
+              bgcolor: "background.default",
+              "&::-webkit-scrollbar": { display: "none" },
+            }}
+          >
+            {outlineSections.map(section => {
+              const active = activeSection === section.id;
+              return (
+                <Chip
+                  key={section.id}
+                  size="small"
+                  clickable
+                  color={active ? "primary" : "default"}
+                  variant={active ? "filled" : "outlined"}
+                  label={section.count !== undefined ? `${section.label} (${section.count})` : section.label}
+                  onClick={() => jumpToSection(section.id)}
+                  sx={{ flexShrink: 0, fontWeight: active ? 700 : 500, borderRadius: 1.5 }}
+                />
+              );
+            })}
+          </Box>
+
+          <Card
+            component="aside"
+            variant="outlined"
+            aria-label={zh ? "词条目录书签" : "Entry bookmarks"}
+            sx={{
+              display: { xs: "none", md: "block" },
+              position: "sticky",
+              top: embedded ? 0 : 88,
+              maxHeight: embedded ? "calc(84dvh - 150px)" : "calc(100dvh - 120px)",
+              overflowY: "auto",
+              borderRadius: 3,
+              bgcolor: "background.paper",
+            }}
+          >
+            <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 } }}>
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", px: 1, pb: 1, mb: 0.75, borderBottom: 1, borderColor: "divider" }}>
+                <BookmarksRoundedIcon fontSize="small" color="primary" sx={{ fontSize: 16 }} />
+                <Typography variant="caption" sx={{ fontWeight: 800, letterSpacing: "0.05em", textTransform: "uppercase", color: "text.secondary" }}>
+                  {zh ? "目录书签" : "Bookmarks"}
+                </Typography>
+              </Stack>
+              <Stack spacing={0.5}>
+                {outlineSections.map(section => {
+                  const active = activeSection === section.id || section.subItems.some(sub => sub.id === activeSection);
+                  return (
+                    <Box key={section.id}>
+                      <Button
+                        fullWidth
+                        size="small"
+                        color="inherit"
+                        onClick={() => jumpToSection(section.id)}
+                        sx={{
+                          justifyContent: "space-between",
+                          textTransform: "none",
+                          px: 1,
+                          py: 0.6,
+                          borderRadius: 1.5,
+                          fontSize: "0.82rem",
+                          fontWeight: active ? 750 : 600,
+                          color: active ? "primary.main" : "text.primary",
+                          bgcolor: active ? "action.selected" : "transparent",
+                          "&:hover": { bgcolor: "action.hover" },
+                        }}
+                      >
+                        <Stack direction="row" spacing={0.85} sx={{ alignItems: "center", minWidth: 0 }}>
+                          <Box component="span" sx={{ width: 7, height: 7, borderRadius: "50%", bgcolor: section.dotColor, flexShrink: 0 }} />
+                          <Typography component="span" variant="body2" noWrap sx={{ fontSize: "inherit", fontWeight: "inherit" }}>{section.label}</Typography>
+                        </Stack>
+                        {section.count !== undefined && (
+                          <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.75, fontWeight: 700, flexShrink: 0 }}>
+                            {section.count}
+                          </Typography>
+                        )}
+                      </Button>
+                      {section.subItems.length > 0 && (
+                        <Stack spacing={0.25} sx={{ pl: 1.75, mt: 0.25, borderLeft: 1, borderColor: "divider", ml: 1.35 }}>
+                          {section.subItems.map(sub => {
+                            const subActive = activeSection === sub.id;
+                            return (
+                              <Button
+                                key={sub.id}
+                                fullWidth
+                                size="small"
+                                color="inherit"
+                                onClick={() => jumpToSection(sub.id)}
+                                sx={{
+                                  justifyContent: "flex-start",
+                                  textAlign: "left",
+                                  textTransform: "none",
+                                  px: 0.85,
+                                  py: 0.35,
+                                  minHeight: 0,
+                                  borderRadius: 1,
+                                  fontSize: "0.75rem",
+                                  fontWeight: subActive ? 700 : 400,
+                                  color: subActive ? "primary.main" : "text.secondary",
+                                  bgcolor: subActive ? "action.selected" : "transparent",
+                                  "&:hover": { color: "text.primary", bgcolor: "action.hover" },
+                                }}
+                              >
+                                <Typography component="span" variant="caption" noWrap sx={{ fontSize: "inherit", fontWeight: "inherit" }}>
+                                  {sub.label}
+                                </Typography>
+                              </Button>
+                            );
+                          })}
+                        </Stack>
+                      )}
+                    </Box>
+                  );
+                })}
+              </Stack>
+            </CardContent>
+          </Card>
+
+          <Stack spacing={2.5} sx={{ minWidth: 0 }}>
+          <Card data-dict-target="overview" data-dict-section="overview" variant="outlined" sx={{ borderRadius: 3, overflow: "hidden", scrollMarginTop: sectionScrollMargin }}><CardContent sx={{ p: { xs: 2.5, sm: 3.5 } }}>
             <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ justifyContent: "space-between", alignItems: { sm: "flex-start" } }}>
               <Box sx={{ minWidth: 0 }}>
                 <Typography variant="h3" component="h1" sx={{ fontWeight: 800, letterSpacing: "-0.02em", lineHeight: 1.15, overflowWrap: "anywhere" }}>{cleanDisplayWord(result.entry.display_word || result.entry.word)}</Typography>
@@ -393,31 +607,32 @@ export function DictionaryLookup({ initialWord = "", embedded = false }: { initi
             </Stack>}
           </CardContent></Card>
 
-          {groupedSenses.map(([pos, senses]) => <Card key={pos} variant="outlined" sx={{ borderRadius: 3 }}><CardContent sx={{ p: { xs: 2.5, sm: 3.5 } }}>
+          {groupedSenses.map(([pos, senses]) => <Card key={pos} data-dict-target={`pos:${pos}`} data-dict-section={`pos:${pos}`} variant="outlined" sx={{ borderRadius: 3, scrollMarginTop: sectionScrollMargin }}><CardContent sx={{ p: { xs: 2.5, sm: 3.5 } }}>
             <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1.25 }}>
               <Chip size="small" color={POS_COLORS[pos] || "default"} label={POS[pos]?.[locale] || pos} sx={{ height: 26, px: 0.5, fontWeight: 800, fontStyle: "italic", fontSize: "0.85rem", borderRadius: 1.5 }} />
               <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>{senses.length}</Typography>
             </Stack>
             <Divider />
             <Stack divider={<Divider flexItem sx={{ opacity: 0.5 }} />}>
-              {senses.map(sense => <SenseView key={sense.key} sense={sense} labels={copy} onSelectRef={word => void lookup(word)} />)}
+              {senses.map(sense => <Box key={sense.key} data-dict-target={`sense:${sense.key}`} sx={{ scrollMarginTop: sectionScrollMargin }}><SenseView sense={sense} labels={copy} onSelectRef={word => void lookup(word)} /></Box>)}
             </Stack>
           </CardContent></Card>)}
 
-          {(result.entry.phrases || []).length > 0 && <Card variant="outlined" sx={{ borderRadius: 3 }}><CardContent sx={{ p: { xs: 2.5, sm: 3.5 } }}>
+          {(result.entry.phrases || []).length > 0 && <Card data-dict-target="phrases" data-dict-section="phrases" variant="outlined" sx={{ borderRadius: 3, scrollMarginTop: sectionScrollMargin }}><CardContent sx={{ p: { xs: 2.5, sm: 3.5 } }}>
             <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1.25 }}>
               <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>{copy.phrases}</Typography>
               <Chip size="small" label={(result.entry.phrases || []).length} sx={{ height: 22, fontSize: "0.75rem", fontWeight: 700 }} />
             </Stack>
             <Divider />
             <Stack divider={<Divider flexItem />}>
-              {(result.entry.phrases || []).map(phrase => <Box key={phrase.key} sx={{ py: 2 }}>
+              {(result.entry.phrases || []).map(phrase => <Box key={phrase.key} data-dict-target={`phrase:${phrase.key}`} sx={{ py: 2, scrollMarginTop: sectionScrollMargin }}>
                 <Typography sx={{ fontWeight: 750, color: "primary.main", fontSize: "1.02rem", mb: 0.25 }}>{cleanDisplayWord(phrase.display_phrase || phrase.phrase)}</Typography>
                 {(phrase.senses || []).map(sense => <SenseView key={sense.key} sense={sense} labels={copy} onSelectRef={word => void lookup(word)} />)}
               </Box>)}
             </Stack>
           </CardContent></Card>}
-        </Stack>}
+          </Stack>
+        </Box>}
 
         {!embedded && <Box sx={{ mt: 3, textAlign: "right" }}><Button component={Link} href="/docs/dictionary" size="small">{locale === "zh" ? "查看词典 API 文档 →" : "Dictionary API documentation →"}</Button></Box>}
       </Box>
