@@ -105,12 +105,34 @@ function makeRequest(profile: LlmProfile, options: LlmRequestBase, stream: boole
   const unsupportedDeepSeekToolChoice = isDeepSeek && (options.toolChoice === "required" || typeof options.toolChoice === "object");
   if (profile.type === "claude") {
     const system = [systemPrompt, ...messages.filter((m) => m.role === "system").map((m) => m.content)].filter(Boolean).join("\n\n");
+    const claudeMessages: Array<{ role: string; content: unknown }> = [];
+    for (const m of messages) {
+      if (m.role === "system") continue;
+      if (m.role === "tool") {
+        const toolResult = { type: "tool_result", tool_use_id: m.toolCallId, content: m.content };
+        const prev = claudeMessages[claudeMessages.length - 1];
+        if (prev && prev.role === "user" && Array.isArray(prev.content)) {
+          prev.content.push(toolResult);
+        } else {
+          claudeMessages.push({ role: "user", content: [toolResult] });
+        }
+        continue;
+      }
+      if (m.toolCalls?.length) {
+        claudeMessages.push({
+          role: "assistant",
+          content: readObjectField(m.providerData, "content") || [
+            ...(m.content ? [{ type: "text", text: m.content }] : []),
+            ...m.toolCalls.map((call) => ({ type: "tool_use", id: call.id, name: call.name, input: call.arguments })),
+          ],
+        });
+        continue;
+      }
+      claudeMessages.push({ role: m.role, content: m.content });
+    }
     const body: Record<string, unknown> = {
       model, stream, max_tokens: maxTokens ?? 4096,
-      messages: messages.filter((m) => m.role !== "system").map((m) => m.role === "tool"
-        ? { role: "user", content: [{ type: "tool_result", tool_use_id: m.toolCallId, content: m.content }] }
-        : m.toolCalls?.length ? { role: "assistant", content: readObjectField(m.providerData, "content") || [...(m.content ? [{ type: "text", text: m.content }] : []), ...m.toolCalls.map((call) => ({ type: "tool_use", id: call.id, name: call.name, input: call.arguments }))] }
-        : { role: m.role, content: m.content }),
+      messages: claudeMessages,
     };
     if (system) body.system = system;
     if (temperature !== undefined) body.temperature = temperature;
@@ -269,15 +291,43 @@ async function* readSse(response: Response) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    buffer += decoder.decode(value, { stream: !done });
-    const blocks = buffer.split(/\r?\n\r?\n/); buffer = blocks.pop() || "";
-    for (const block of blocks) {
-      const data = block.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
-      if (data && data !== "[DONE]") yield JSON.parse(data);
+  let finished = false;
+  const parseBlock = (block: string) => {
+    const data = block
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trim())
+      .join("\n");
+    return data && data !== "[DONE]" ? JSON.parse(data) : undefined;
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() || "";
+      for (const block of blocks) {
+        const parsed = parseBlock(block);
+        if (parsed !== undefined) yield parsed;
+      }
+      if (done) {
+        finished = true;
+        if (buffer.trim()) {
+          const parsed = parseBlock(buffer);
+          if (parsed !== undefined) yield parsed;
+        }
+        break;
+      }
     }
-    if (done) break;
+  } finally {
+    if (!finished) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Stream may already be closed or errored.
+      }
+    }
+    reader.releaseLock();
   }
 }
 
@@ -304,6 +354,7 @@ async function* streamLlm(options: LlmStreamRequest): AsyncGenerator<LlmStreamEv
   const profile = getLlmProfile(options.profile);
   const response = await request(profile, options, true);
   let text = "", thinking = "", rawFinal: RawResponseData | null = null;
+  let finishReason: string | undefined;
   let usage: LlmUsage | undefined;
   const calls = new Map<string, { id: string; name: string; args: string }>();
   const claudeBlocks = new Map<number, ClaudeStreamBlock>();
@@ -324,6 +375,7 @@ async function* streamLlm(options: LlmStreamRequest): AsyncGenerator<LlmStreamEv
       if (event.type === "response.completed") { rawFinal = event.response; usage = { inputTokens: event.response?.usage?.input_tokens, outputTokens: event.response?.usage?.output_tokens, reasoningTokens: event.response?.usage?.output_tokens_details?.reasoning_tokens, totalTokens: event.response?.usage?.total_tokens }; }
     } else {
       const choice = event.choices?.[0]; const delta = choice?.delta;
+      if (choice?.finish_reason) finishReason = choice.finish_reason;
       if (delta?.content) { text += delta.content; yield { type: "text_delta", text: delta.content }; }
       if (delta?.reasoning_content) { thinking += delta.reasoning_content; yield { type: "thinking_delta", thinking: delta.reasoning_content }; }
       for (const part of delta?.tool_calls || []) { const key = String(part.index); const call = calls.get(key) || { id: part.id || key, name: part.function?.name || "", args: "" }; call.id = part.id || call.id; call.name = part.function?.name || call.name; call.args += part.function?.arguments || ""; calls.set(key, call); yield { type: "tool_call_delta", id: call.id, name: call.name, argumentsDelta: part.function?.arguments || "" }; }
@@ -333,7 +385,7 @@ async function* streamLlm(options: LlmStreamRequest): AsyncGenerator<LlmStreamEv
   if (profile.type === "claude") rawFinal = { ...(rawFinal || {}), model: options.model, content: [...claudeBlocks.entries()].sort(([a], [b]) => a - b).map(([index, block]) => block.type === "tool_use" ? { ...block, input: safeJson(calls.get(String(index))?.args || "{}") } : block) };
   const toolCalls = [...calls.values()].map((call) => ({ id: call.id, name: call.name, arguments: safeJson(call.args), rawArguments: call.args }));
   for (const toolCall of toolCalls) yield { type: "tool_call", toolCall };
-  yield { type: "done", response: { id: rawFinal?.id, model: rawFinal?.model || options.model, text, thinking, toolCalls, finishReason: rawFinal?.stop_reason || rawFinal?.status, usage, raw: rawFinal } };
+  yield { type: "done", response: { id: rawFinal?.id, model: rawFinal?.model || options.model, text, thinking, toolCalls, finishReason: finishReason || rawFinal?.stop_reason || rawFinal?.status, usage, raw: rawFinal } };
 }
 
 export function callLlm(options: LlmStreamRequest): AsyncGenerator<LlmStreamEvent>;
@@ -410,7 +462,7 @@ export class LlmClient {
       requireTools = false;
       if (!response.toolCalls.length) {
         if (!options.isComplete || options.isComplete()) return response;
-        if (incompleteRetries >= maxIncompleteRetries) return response;
+        if (incompleteRetries >= maxIncompleteRetries || round >= maxRounds) return response;
         incompleteRetries++;
         messages.push({ role: "assistant", content: response.text, providerData: response.raw, reasoningContent: response.thinking });
         messages.push({ role: "user", content: options.incompletePrompt || "Please use the tools to continue and complete the task." });
@@ -451,7 +503,7 @@ export class LlmClient {
       if (!completed) throw new Error("LLM stream ended without a final response");
       yield { type: "round_done", round: round + 1, response: completed };
       if (!completed.toolCalls.length) {
-        if (options.isComplete?.() === false && incompleteRetries < maxIncompleteRetries) {
+        if (options.isComplete?.() === false && incompleteRetries < maxIncompleteRetries && round < maxRounds) {
           incompleteRetries++;
           messages.push({ role: "assistant", content: completed.text, providerData: completed.raw, reasoningContent: completed.thinking });
           messages.push({ role: "user", content: options.incompletePrompt || "Please use the tools to continue and complete the task." });

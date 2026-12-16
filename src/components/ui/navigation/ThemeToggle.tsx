@@ -36,6 +36,10 @@ export default function ThemeToggle() {
       return;
     }
     const duration = (FULL_MORPH_MS * Math.abs(target - from)) / 100;
+    if (from === target || duration <= 0) {
+      set(target);
+      return;
+    }
     frameRef.current = requestAnimationFrame(function step(now) {
       const t = Math.min(1, Math.max(0, (now - startedAt) / duration));
       set(from + (target - from) * t);

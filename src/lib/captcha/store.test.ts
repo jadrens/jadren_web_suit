@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Database } from "bun:sqlite";
 import { AUTH_WINDOW_MS, CAPTCHA_LIFETIME_MS, createCaptchaStore, FREE_AUTH_REQUESTS } from "./store";
 import { CAPTCHA_ALPHABET, CAPTCHA_HEIGHT, CAPTCHA_WIDTH, randomCaptchaText, renderCaptchaGif } from "./render";
 
@@ -96,6 +100,63 @@ describe("captcha gate", () => {
       expect(captcha.issue("192.0.2.2", 1_000)).not.toBeNull();
     } finally {
       captcha.close();
+    }
+  });
+
+  test("cannot bypass issuance rate limit by consuming challenges via check", () => {
+    const captcha = store();
+    try {
+      for (let i = 0; i < 20; i++) {
+        const challenge = captcha.issue(IP, 1_000 + i);
+        expect(challenge).not.toBeNull();
+        expect(captcha.check(IP, `${challenge!.id}.WRONG`, 1_000 + i)).toBe(false);
+      }
+      expect(captcha.issue(IP, 2_000)).toBeNull();
+      // Once the 10-minute issue window elapses, consumed rows are pruned and issuance resumes.
+      expect(captcha.issue(IP, 1_000 + 10 * 60 * 1000 + 25)).not.toBeNull();
+    } finally {
+      captcha.close();
+    }
+  });
+
+  test("a foreign IP cannot consume another IP's challenge", () => {
+    const captcha = store();
+    try {
+      const challenge = captcha.issue(IP, 1_000)!;
+      expect(captcha.check("198.51.100.7", `${challenge.id}.AC3EF`, 2_000)).toBe(false);
+      // Owner can still solve the challenge afterwards.
+      expect(captcha.check(IP, `${challenge.id}.AC3EF`, 2_000)).toBe(true);
+    } finally {
+      captcha.close();
+    }
+  });
+
+  test("migrates an existing database missing consumed_at", () => {
+    const dir = mkdtempSync(join(tmpdir(), "captcha-migration-"));
+    const dbPath = join(dir, "captcha.sqlite");
+    try {
+      const legacy = new Database(dbPath, { create: true, strict: true });
+      legacy.run(`
+        CREATE TABLE captcha_challenge (
+          id TEXT PRIMARY KEY,
+          ip_hash BLOB NOT NULL,
+          answer_hash BLOB NOT NULL,
+          issued_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL
+        );
+      `);
+      legacy.close();
+
+      const captcha = createCaptchaStore({ databasePath: dbPath, render: () => new Uint8Array([1]), text: () => "AC3EF" });
+      try {
+        const challenge = captcha.issue(IP, 1_000)!;
+        expect(captcha.check(IP, `${challenge.id}.AC3EF`, 2_000)).toBe(true);
+        expect(captcha.check(IP, `${challenge.id}.AC3EF`, 2_000)).toBe(false);
+      } finally {
+        captcha.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

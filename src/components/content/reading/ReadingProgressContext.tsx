@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useMemo, useEffect, ReactNode } from "react";
+import { createContext, useContext, useState, useMemo, useEffect, useRef, ReactNode } from "react";
 
 import type { Heading } from "./headings";
 export type { Heading } from "./headings";
@@ -24,10 +24,16 @@ export function ReadingProgressProvider({ children }: { children: ReactNode }) {
   const [headings, setHeadings] = useState<Heading[]>([]);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const [readingProgress, setReadingProgress] = useState(0);
+  const prevActiveHeadingIdRef = useRef<string | null>(null);
 
   useEffect(() => {
+    const prev = prevActiveHeadingIdRef.current;
+    prevActiveHeadingIdRef.current = activeHeadingId;
     if (activeHeadingId) {
       const newUrl = `${window.location.pathname}${window.location.search}#${encodeURIComponent(activeHeadingId)}`;
+      window.history.replaceState(window.history.state, "", newUrl);
+    } else if (prev !== null && window.location.hash) {
+      const newUrl = `${window.location.pathname}${window.location.search}`;
       window.history.replaceState(window.history.state, "", newUrl);
     }
   }, [activeHeadingId]);

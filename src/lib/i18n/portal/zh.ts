@@ -15,7 +15,7 @@ export const zh: TranslationKeys = {
     description: "Jadren 的博客、工具与项目",
   },
   blogPortal: {
-    title: "小龙小窝",
+    title: "小三花",
     description:
       "基于 Next.js 构建的个人博客，支持 Markdown 与 LaTeX、代码高亮、以及双语内容。",
     features: [
@@ -47,8 +47,9 @@ export const zh: TranslationKeys = {
     },
   },
   stylizedName: {
-    part1: "小龙",
-    part2: "小窝",
+    part1: "这里是",
+    part2: "小三花哦！",
+    subtitle: "一位在读高中生的个人网站",
   },
   toolPortal: {
     title: "在线工具",

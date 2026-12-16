@@ -13,7 +13,17 @@ const listeners = new Set<(next: ToastItem[]) => void>();
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 
 function publish() { const snapshot = [...items]; listeners.forEach(listener => listener(snapshot)); }
-function dismiss(id: number) { const item = items.find(candidate => candidate.id === id); if (!item) return; const timer = timers.get(id); if (timer) clearTimeout(timer); timers.delete(id); items = items.filter(candidate => candidate.id !== id); publish(); item.onClose?.(); }
+function dismissToast(id: number, silent = false) {
+  const item = items.find(candidate => candidate.id === id);
+  if (!item) return;
+  const timer = timers.get(id);
+  if (timer) clearTimeout(timer);
+  timers.delete(id);
+  items = items.filter(candidate => candidate.id !== id);
+  publish();
+  if (!silent) item.onClose?.();
+}
+function dismiss(id: number) { dismissToast(id, false); }
 function show(message: ReactNode, options: ToastOptions = {}) {
   const item: ToastItem = { id: ++sequence, message, severity: options.severity || "info", duration: options.duration ?? 4000, onClose: options.onClose };
   items = [...items, item]; publish(); timers.set(item.id, setTimeout(() => dismiss(item.id), item.duration)); return item.id;
@@ -43,13 +53,88 @@ function childToastData(children: ReactNode): { message: ReactNode; severity: To
   return { message: children, severity: "info" };
 }
 
-export function Snackbar({ open, message, autoHideDuration, onClose, children }: { open: boolean; message?: ReactNode; autoHideDuration?: number | null; onClose?: (...args: unknown[]) => void; children?: ReactNode; anchorOrigin?: unknown }) {
+export function Snackbar({
+  open,
+  message,
+  autoHideDuration,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  message?: ReactNode;
+  autoHideDuration?: number | null;
+  onClose?: (...args: unknown[]) => void;
+  children?: ReactNode;
+  anchorOrigin?: unknown;
+}) {
   const activeId = useRef<number | null>(null);
+  const onCloseRef = useRef(onClose);
+  const lastShownRef = useRef<{ message: ReactNode; severity: ToastSeverity; duration: number } | null>(null);
+
   useEffect(() => {
-    if (open && activeId.current === null) {
-      const child = childToastData(children); activeId.current = show(message ?? child.message, { severity: child.severity, duration: autoHideDuration ?? 4000, onClose: () => { activeId.current = null; onClose?.(null, "timeout"); } });
-    } else if (!open && activeId.current !== null) { const id = activeId.current; activeId.current = null; dismiss(id); }
-  }, [autoHideDuration, children, message, onClose, open]);
-  useEffect(() => () => { if (activeId.current !== null) { const id = activeId.current; activeId.current = null; dismiss(id); } }, []);
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  const child = childToastData(children);
+  const resolvedMessage = message ?? child.message;
+  const resolvedSeverity = child.severity;
+  const resolvedDuration = autoHideDuration ?? 4000;
+
+  useEffect(() => {
+    if (!open) {
+      if (activeId.current !== null) {
+        const id = activeId.current;
+        activeId.current = null;
+        lastShownRef.current = null;
+        dismissToast(id, true);
+      }
+      return;
+    }
+
+    const prev = lastShownRef.current;
+    const changed =
+      activeId.current === null ||
+      !prev ||
+      prev.message !== resolvedMessage ||
+      prev.severity !== resolvedSeverity ||
+      prev.duration !== resolvedDuration;
+
+    if (!changed) return;
+
+    if (activeId.current !== null) {
+      const prevId = activeId.current;
+      activeId.current = null;
+      dismissToast(prevId, true);
+    }
+
+    lastShownRef.current = {
+      message: resolvedMessage,
+      severity: resolvedSeverity,
+      duration: resolvedDuration,
+    };
+
+    const id = show(resolvedMessage, {
+      severity: resolvedSeverity,
+      duration: resolvedDuration,
+      onClose: () => {
+        if (activeId.current === id) {
+          activeId.current = null;
+          lastShownRef.current = null;
+          onCloseRef.current?.(null, "timeout");
+        }
+      },
+    });
+    activeId.current = id;
+  }, [open, resolvedMessage, resolvedSeverity, resolvedDuration]);
+
+  useEffect(() => () => {
+    if (activeId.current !== null) {
+      const id = activeId.current;
+      activeId.current = null;
+      lastShownRef.current = null;
+      dismissToast(id, true);
+    }
+  }, []);
+
   return null;
 }

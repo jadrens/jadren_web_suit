@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, open, rename, stat, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -66,8 +66,14 @@ async function acquireDownloadLock(lockPath: string) {
   while (true) {
     try {
       const handle = await open(lockPath, "wx");
-      await handle.writeFile(`${process.pid}\n${new Date().toISOString()}\n`);
-      return handle;
+      try {
+        await handle.writeFile(`${process.pid}\n${new Date().toISOString()}\n`);
+        return handle;
+      } catch (writeError) {
+        await handle.close().catch(() => undefined);
+        await unlink(lockPath).catch(() => undefined);
+        throw writeError;
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 
@@ -90,7 +96,7 @@ async function downloadMissingDatabase(asset: DatabaseAsset, targetPath: string)
   await mkdir(dirname(targetPath), { recursive: true });
   const lockPath = `${targetPath}.download.lock`;
   const lockHandle = await acquireDownloadLock(lockPath);
-  const temporaryPath = `${targetPath}.download-${process.pid}`;
+  const temporaryPath = `${targetPath}.download-${process.pid}-${randomUUID()}`;
 
   try {
     if (await fileExists(targetPath)) return;

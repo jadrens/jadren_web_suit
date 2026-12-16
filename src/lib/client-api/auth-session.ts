@@ -65,7 +65,10 @@ function decodeJwtTiming(token: string): JwtTiming | null {
       iat?: unknown;
       exp?: unknown;
     };
-    if (typeof payload.iat !== "number" || typeof payload.exp !== "number") {
+    if (
+      typeof payload.iat !== "number" || !Number.isFinite(payload.iat) ||
+      typeof payload.exp !== "number" || !Number.isFinite(payload.exp)
+    ) {
       return null;
     }
     return {
@@ -162,7 +165,15 @@ export class AuthSessionManager {
   private captchaSolver: CaptchaSolver | null = null;
 
   private authClient = async () => {
-    this.clients ??= import("./rpc-transport").then((module) => module.createAnonymousClients());
+    if (!this.clients) {
+      const pending = import("./rpc-transport")
+        .then((module) => module.createAnonymousClients())
+        .catch((error: unknown) => {
+          if (this.clients === pending) this.clients = null;
+          throw error;
+        });
+      this.clients = pending;
+    }
     return (await this.clients).auth;
   };
 
@@ -386,7 +397,12 @@ export class AuthSessionManager {
       user: toUserProfile(verified.user),
     };
 
-    if (revision === this.sessionRevision && this.session?.user.email.toLowerCase() === email.trim().toLowerCase()) {
+    if (
+      this.session &&
+      (revision === this.sessionRevision || this.session.user.userId === response.user.userId) &&
+      this.session.user.email.toLowerCase() === email.trim().toLowerCase()
+    ) {
+      this.sessionRevision++;
       this.session = { ...this.session, user: response.user };
       this.persistSession();
       this.publish("authenticated", response.user, this.session.expiresAt);
@@ -483,8 +499,12 @@ export class AuthSessionManager {
     this.sessionRevision++;
     const now = Date.now();
     const timing = decodeJwtTiming(response.accessToken);
-    const issuedAt = timing?.issuedAt ?? now;
-    const expiresAt = timing?.expiresAt ?? now + response.expiresIn * 1000;
+    const lifetimeMs =
+      timing && timing.expiresAt > timing.issuedAt
+        ? timing.expiresAt - timing.issuedAt
+        : Math.max(0, response.expiresIn * 1000);
+    const issuedAt = now;
+    const expiresAt = now + lifetimeMs;
     this.session = {
       version: STORAGE_VERSION,
       accessToken: response.accessToken,

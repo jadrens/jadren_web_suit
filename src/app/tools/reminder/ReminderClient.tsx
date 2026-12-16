@@ -35,6 +35,7 @@ import LoginRoundedIcon from "@mui/icons-material/LoginRounded";
 import PauseRoundedIcon from "@mui/icons-material/PauseRounded";
 import PlayArrowRoundedIcon from "@mui/icons-material/PlayArrowRounded";
 import Footer from "@components/ui/layout/Footer";
+import { toast } from "@components/ui/feedback/toast";
 import { ShowNavbarLoginStatus } from "@components/ui/layout/NavbarLoginStatus";
 import { useDocumentTitle } from "@hooks/app/useDocumentTitle";
 import { useAutoRefresh } from "@hooks/app/useAutoRefresh";
@@ -143,23 +144,32 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
   const [repeatInterval, setRepeatInterval] = useState("30");
   const [repeatIntervalUnit, setRepeatIntervalUnit] = useState<RepeatIntervalUnit>("minutes");
   const [createOpen, setCreateOpen] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
   const [editingContent, setEditingContent] = useState<Reminder | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editNote, setEditNote] = useState("");
+  const [contentError, setContentError] = useState<string | null>(null);
   const [contentSaving, setContentSaving] = useState(false);
   const [editingSchedule, setEditingSchedule] = useState<Reminder | null>(null);
   const [editScheduleType, setEditScheduleType] = useState<ReminderScheduleType>("one_time");
   const [editRemindAt, setEditRemindAt] = useState("");
   const [editRepeatInterval, setEditRepeatInterval] = useState("30");
   const [editRepeatIntervalUnit, setEditRepeatIntervalUnit] = useState<RepeatIntervalUnit>("minutes");
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [scheduleSaving, setScheduleSaving] = useState(false);
   const [refreshedAt, setRefreshedAt] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const auditRequestRef = useRef(0);
+  const auditForegroundRef = useRef(0);
+
+  const markRefreshed = useCallback(() => {
+    setRefreshedAt(Date.now());
+  }, []);
 
   const loadReminders = useCallback(async (showLoading = true) => {
     const request = listGuard.current.begin();
@@ -181,15 +191,20 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
   }, [copy.loadFailed, isCurrent]);
 
   const loadAudits = useCallback(async (showLoading = true) => {
+    const request = ++auditRequestRef.current;
+    const foregroundRequest = showLoading ? ++auditForegroundRef.current : null;
     if (showLoading) setAuditLoading(true);
+    setAuditError(null);
     try {
       const response = await remindersApi.audit();
-      if (!isCurrent()) return;
+      if (!isCurrent() || request !== auditRequestRef.current) return;
       setAudits(response.audits);
     } catch {
-      if (isCurrent()) setError(copy.loadFailed);
+      if (isCurrent() && request === auditRequestRef.current) setAuditError(copy.loadFailed);
     } finally {
-      if (showLoading && isCurrent()) setAuditLoading(false);
+      if (foregroundRequest !== null && isCurrent() && foregroundRequest === auditForegroundRef.current) {
+        setAuditLoading(false);
+      }
     }
   }, [copy.loadFailed, isCurrent]);
 
@@ -214,28 +229,45 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
     isAuthenticated && user?.status === 1
   );
 
+  function closeCreateDialog() {
+    if (creating) return;
+    setCreateOpen(false);
+    setCreateError(null);
+  }
+
+  function closeContentEditor() {
+    if (contentSaving) return;
+    setEditingContent(null);
+    setContentError(null);
+  }
+
+  function closeScheduleEditor() {
+    if (scheduleSaving) return;
+    setEditingSchedule(null);
+    setScheduleError(null);
+  }
+
   async function createReminder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError(null);
-    setMessage(null);
+    setCreateError(null);
     const normalizedTitle = title.trim();
     const normalizedNote = note.trim();
     const date = scheduleType === "never" ? null : new Date(remindAt);
     const interval = intervalInMinutes(repeatInterval, repeatIntervalUnit);
     if (!normalizedTitle || normalizedTitle.length > 160) {
-      setError(copy.invalidTitle);
+      setCreateError(copy.invalidTitle);
       return;
     }
     if (!normalizedNote || normalizedNote.length > 5000) {
-      setError(copy.invalidNote);
+      setCreateError(copy.invalidNote);
       return;
     }
     if (scheduleType !== "never" && (!date || !Number.isFinite(date.getTime()) || date.getTime() <= Date.now())) {
-      setError(copy.invalidTime);
+      setCreateError(copy.invalidTime);
       return;
     }
     if (scheduleType === "repeat" && (!Number.isInteger(interval) || interval < 30 || interval > MAX_REPEAT_INTERVAL_MINUTES)) {
-      setError(copy.invalidInterval);
+      setCreateError(copy.invalidInterval);
       return;
     }
 
@@ -253,16 +285,18 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
       if (!isCurrent()) return;
       listGuard.current.invalidate();
       setReminders((current) => [response.reminder, ...current.filter((item) => item.reminderId !== response.reminder.reminderId)]);
+      markRefreshed();
       setTitle("");
       setNote("");
       setRemindAt("");
       setScheduleType("one_time");
       setRepeatInterval("30");
       setRepeatIntervalUnit("minutes");
+      setCreateError(null);
       setCreateOpen(false);
-      setMessage(copy.created);
+      toast.success(copy.created);
     } catch (requestError) {
-      if (isCurrent()) setError(
+      if (isCurrent()) setCreateError(
         requestError instanceof ApiError && requestError.code === "invalid_repeat_interval"
           ? copy.invalidInterval
           : requestError instanceof ApiError && requestError.code === "remind_at_not_future"
@@ -289,7 +323,8 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
           item.reminderId === reminder.reminderId ? response.reminder : item
         )
       );
-      setMessage(copy.updated);
+      markRefreshed();
+      toast.success(copy.updated);
     } catch {
       if (isCurrent()) setError(copy.updateFailed);
     } finally { release(); }
@@ -307,14 +342,14 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
       setReminders((current) =>
         current.filter((item) => item.reminderId !== reminder.reminderId)
       );
-      setMessage(copy.deleted);
+      toast.success(copy.deleted);
     } catch {
       if (isCurrent()) setError(copy.deleteFailed);
     } finally { release(); }
   }
 
   function openContentEditor(reminder: Reminder) {
-    setError(null);
+    setContentError(null);
     setEditingContent(reminder);
     setEditTitle(reminder.title);
     setEditNote(reminder.note);
@@ -323,21 +358,21 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
   async function updateReminderContent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editingContent) return;
+    setContentError(null);
     const normalizedTitle = editTitle.trim();
     const normalizedNote = editNote.trim();
     if (!normalizedTitle || normalizedTitle.length > 160) {
-      setError(copy.invalidTitle);
+      setContentError(copy.invalidTitle);
       return;
     }
     if (!normalizedNote || normalizedNote.length > 5000) {
-      setError(copy.invalidNote);
+      setContentError(copy.invalidNote);
       return;
     }
 
     const release = beginMutation();
     if (!release) return;
     setContentSaving(true);
-    setError(null);
     try {
       const response = await remindersApi.updateContent(editingContent.reminderId, {
         title: normalizedTitle,
@@ -352,10 +387,11 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
             : item
         )
       );
+      setContentError(null);
       setEditingContent(null);
-      setMessage(copy.contentUpdated);
+      toast.success(copy.contentUpdated);
     } catch (requestError) {
-      if (isCurrent()) setError(
+      if (isCurrent()) setContentError(
         requestError instanceof ApiError && requestError.code === "invalid_title"
           ? copy.invalidTitle
           : requestError instanceof ApiError && requestError.code === "invalid_note"
@@ -369,7 +405,7 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
   }
 
   function openScheduleEditor(reminder: Reminder) {
-    setError(null);
+    setScheduleError(null);
     setEditingSchedule(reminder);
     setEditScheduleType(reminder.scheduleType);
     setEditRemindAt(toDateTimeLocal(reminder.nextRemindAt));
@@ -381,21 +417,21 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
   async function updateReminderSchedule(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editingSchedule) return;
+    setScheduleError(null);
     const date = editScheduleType === "never" ? null : new Date(editRemindAt);
     const interval = intervalInMinutes(editRepeatInterval, editRepeatIntervalUnit);
     if (editScheduleType !== "never" && (!date || !Number.isFinite(date.getTime()) || date.getTime() <= Date.now())) {
-      setError(copy.invalidTime);
+      setScheduleError(copy.invalidTime);
       return;
     }
     if (editScheduleType === "repeat" && (!Number.isInteger(interval) || interval < 30 || interval > MAX_REPEAT_INTERVAL_MINUTES)) {
-      setError(copy.invalidInterval);
+      setScheduleError(copy.invalidInterval);
       return;
     }
 
     const release = beginMutation();
     if (!release) return;
     setScheduleSaving(true);
-    setError(null);
     try {
       const response = await remindersApi.updateSchedule(editingSchedule.reminderId, {
         scheduleType: editScheduleType,
@@ -411,10 +447,12 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
             : item
         )
       );
+      markRefreshed();
+      setScheduleError(null);
       setEditingSchedule(null);
-      setMessage(copy.scheduleUpdated);
+      toast.success(copy.scheduleUpdated);
     } catch {
-      if (isCurrent()) setError(copy.updateFailed);
+      if (isCurrent()) setScheduleError(copy.updateFailed);
     } finally {
       if (isCurrent()) setScheduleSaving(false);
       release();
@@ -424,7 +462,11 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
   async function toggleAudit() {
     const nextOpen = !auditOpen;
     setAuditOpen(nextOpen);
-    if (!nextOpen) return;
+    if (!nextOpen) {
+      auditRequestRef.current += 1;
+      setAuditLoading(false);
+      return;
+    }
     await loadAudits();
   }
 
@@ -460,10 +502,9 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
         ) : (
           <Stack spacing={2.5}>
             {error ? <Alert severity="error" onClose={() => setError(null)}>{error}</Alert> : null}
-            {message ? <Alert severity="success" onClose={() => setMessage(null)}>{message}</Alert> : null}
             <Alert severity="info">{copy.quotaInfo}</Alert>
 
-            <Button disabled={mutationPending} startIcon={<AddAlertRoundedIcon />} variant="contained" onClick={() => { setError(null); setCreateOpen(true); }} sx={{ alignSelf: "flex-start" }}>{copy.addReminder}</Button>
+            <Button disabled={mutationPending} startIcon={<AddAlertRoundedIcon />} variant="contained" onClick={() => { setCreateError(null); setCreateOpen(true); }} sx={{ alignSelf: "flex-start" }}>{copy.addReminder}</Button>
 
             <Box>
               <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1 }}>{copy.listTitle}</Typography>
@@ -503,7 +544,8 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
               <Collapse in={auditOpen} unmountOnExit>
                 <Stack spacing={1.5} sx={{ mt: 1.5 }}>
                   <Box><Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{copy.auditTitle}</Typography><Typography variant="body2" color="text.secondary">{copy.auditDescription}</Typography></Box>
-                  {auditLoading ? <CircularProgress size={22} /> : audits.length === 0 ? <Alert severity="info">{copy.auditEmpty}</Alert> : audits.map((audit) => (
+                  {auditError ? <Alert severity="error" onClose={() => setAuditError(null)}>{auditError}</Alert> : null}
+                  {auditLoading ? <CircularProgress size={22} /> : audits.length === 0 ? (!auditError ? <Alert severity="info">{copy.auditEmpty}</Alert> : null) : audits.map((audit) => (
                     <Card key={audit.auditId} elevation={0} sx={{ border: 1, borderColor: "divider", borderRadius: 2 }}><CardContent sx={{ p: 2 }}>
                       <Stack direction="row" spacing={2} sx={{ justifyContent: "space-between" }}><Typography sx={{ fontWeight: 700 }}>{audit.subject}</Typography><Chip size="small" color={audit.status === "sent" ? "success" : audit.status === "failed" ? "error" : "warning"} label={audit.status === "sent" ? copy.auditSent : audit.status === "failed" ? copy.auditFailed : copy.auditPending} /></Stack>
                       <Typography variant="caption" color="text.secondary">{copy.auditRecipient}: {audit.recipientEmail} · {copy.auditCreated}: {formatDate(audit.createdAt, locale)}</Typography>
@@ -518,13 +560,13 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
           </Stack>
         )}
       </Box>
-      <Dialog open={createOpen} onClose={() => !creating && setCreateOpen(false)} fullWidth maxWidth="sm">
+      <Dialog open={createOpen} onClose={closeCreateDialog} fullWidth maxWidth="sm">
         <Box component="form" onSubmit={createReminder} noValidate>
           <DialogTitle>{copy.createTitle}</DialogTitle>
           <DialogContent sx={{ pointerEvents: mutationPending ? "none" : undefined }}>
             <fieldset disabled={mutationPending} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <Stack spacing={2} sx={{ pt: 1 }}>
-              {error ? <Alert severity="error" onClose={() => setError(null)}>{error}</Alert> : null}
+              {createError ? <Alert severity="error" onClose={() => setCreateError(null)}>{createError}</Alert> : null}
               <TextField label={copy.reminderTitle} value={title} onChange={(event) => setTitle(event.target.value.slice(0, 160))} helperText={copy.titleHint} required autoFocus slotProps={{ htmlInput: { maxLength: 160 } }} />
               <TextField label={copy.note} value={note} onChange={(event) => setNote(event.target.value.slice(0, 5000))} helperText={copy.noteHint} required multiline minRows={4} slotProps={{ htmlInput: { maxLength: 5000 } }} />
               <FormControl fullWidth>
@@ -550,36 +592,36 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
             </Stack>
           </fieldset></DialogContent>
           <DialogActions>
-            <Button onClick={() => setCreateOpen(false)} disabled={creating}>{copy.cancel}</Button>
+            <Button onClick={closeCreateDialog} disabled={creating}>{copy.cancel}</Button>
             <Button type="submit" variant="contained" disabled={creating}>{creating ? copy.creating : copy.create}</Button>
           </DialogActions>
         </Box>
       </Dialog>
-      <Dialog open={Boolean(editingContent)} onClose={() => !contentSaving && setEditingContent(null)} fullWidth maxWidth="sm">
+      <Dialog open={Boolean(editingContent)} onClose={closeContentEditor} fullWidth maxWidth="sm">
         <Box component="form" onSubmit={updateReminderContent} noValidate>
           <DialogTitle>{copy.editContent}</DialogTitle>
           <DialogContent sx={{ pointerEvents: mutationPending ? "none" : undefined }}>
             <fieldset disabled={mutationPending} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <Stack spacing={2} sx={{ pt: 1 }}>
-              {error ? <Alert severity="error" onClose={() => setError(null)}>{error}</Alert> : null}
+              {contentError ? <Alert severity="error" onClose={() => setContentError(null)}>{contentError}</Alert> : null}
               <TextField label={copy.reminderTitle} value={editTitle} onChange={(event) => setEditTitle(event.target.value.slice(0, 160))} helperText={copy.titleHint} required autoFocus slotProps={{ htmlInput: { maxLength: 160 } }} />
               <TextField label={copy.note} value={editNote} onChange={(event) => setEditNote(event.target.value.slice(0, 5000))} helperText={copy.noteHint} required multiline minRows={5} slotProps={{ htmlInput: { maxLength: 5000 } }} />
             </Stack>
           </fieldset></DialogContent>
           <DialogActions>
-            <Button onClick={() => setEditingContent(null)} disabled={contentSaving}>{copy.cancel}</Button>
+            <Button onClick={closeContentEditor} disabled={contentSaving}>{copy.cancel}</Button>
             <Button type="submit" variant="contained" disabled={contentSaving}>{contentSaving ? copy.saving : copy.save}</Button>
           </DialogActions>
         </Box>
       </Dialog>
-      <Dialog open={Boolean(editingSchedule)} onClose={() => !scheduleSaving && setEditingSchedule(null)} fullWidth maxWidth="xs">
+      <Dialog open={Boolean(editingSchedule)} onClose={closeScheduleEditor} fullWidth maxWidth="xs">
         <Box component="form" onSubmit={updateReminderSchedule}>
           <DialogTitle>{copy.editSchedule}</DialogTitle>
           <DialogContent sx={{ pointerEvents: mutationPending ? "none" : undefined }}>
             <fieldset disabled={mutationPending} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <Stack spacing={1.5} sx={{ pt: 1 }}>
               <Typography variant="body2" color="text.secondary">{copy.editScheduleDescription}</Typography>
-              {error ? <Alert severity="error" onClose={() => setError(null)}>{error}</Alert> : null}
+              {scheduleError ? <Alert severity="error" onClose={() => setScheduleError(null)}>{scheduleError}</Alert> : null}
               <FormControl fullWidth>
                 <InputLabel>{copy.scheduleType}</InputLabel>
                 <Select label={copy.scheduleType} value={editScheduleType} onChange={(event) => setEditScheduleType(event.target.value as ReminderScheduleType)}>
@@ -603,7 +645,7 @@ function AccountView({ auth }: { auth: ReturnType<typeof useAuth> }) {
             </Stack>
           </fieldset></DialogContent>
           <DialogActions>
-            <Button onClick={() => setEditingSchedule(null)} disabled={scheduleSaving}>{copy.cancel}</Button>
+            <Button onClick={closeScheduleEditor} disabled={scheduleSaving}>{copy.cancel}</Button>
             <Button type="submit" variant="contained" disabled={scheduleSaving}>{scheduleSaving ? copy.saving : copy.save}</Button>
           </DialogActions>
         </Box>

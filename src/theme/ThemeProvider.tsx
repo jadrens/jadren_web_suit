@@ -58,9 +58,16 @@ function readThemeCookie() {
   return isTheme(value) ? value : null;
 }
 
+export function isValidCookieDomain(hostname: string): boolean {
+  if (!hostname || hostname.includes(":") || hostname.toLowerCase() === "localhost") return false;
+  if (/^\d+(?:\.\d+)*$/.test(hostname)) return false;
+  const labels = hostname.split(".");
+  return labels.length >= 2 && labels.every((label) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label));
+}
+
 function writeThemeCookie(theme: Theme, name = STORAGE_KEY) {
   const baseHostname = getBaseHostname(window.location.hostname);
-  const domain = baseHostname && !baseHostname.includes(":")
+  const domain = isValidCookieDomain(baseHostname)
     ? `; Domain=${baseHostname}`
     : "";
 
@@ -95,6 +102,7 @@ export function ThemeProvider({ initialTheme, children }: { initialTheme: Theme;
   const [mode, setModeState] = useState<ThemeMode>("system");
   const preferenceApplied = useRef(false);
   const modeRef = useRef<ThemeMode>("system");
+  const transitionIdRef = useRef(0);
   const readStorage = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
   const writeStorage = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* keep the in-memory preference */ } };
 
@@ -106,11 +114,12 @@ export function ThemeProvider({ initialTheme, children }: { initialTheme: Theme;
     if (nextMode === "system") setTheme(window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
     else if (nextMode === "manual") setTheme(getInitialTheme());
     else {
+      let automatic: Theme | null = null;
       try {
         const coordinates = JSON.parse(readStorage(COORDINATES_KEY) || "null") as ThemeCoordinates | null;
-        const automatic = coordinates && currentAutomaticTheme(coordinates);
-        if (automatic) setTheme(automatic);
-      } catch { /* keep current theme */ }
+        automatic = coordinates ? currentAutomaticTheme(coordinates) : null;
+      } catch { /* fall back to OS theme */ }
+      setTheme(automatic ?? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
     }
   };
 
@@ -178,6 +187,7 @@ export function ThemeProvider({ initialTheme, children }: { initialTheme: Theme;
     const y = valid ? origin.y : window.innerHeight / 2;
     const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
 
+    const transitionId = ++transitionIdRef.current;
     root.classList.add(TRANSITION_CLASS);
     const transition = document.startViewTransition(() => {
       // Not setTheme: a newer click may already have moved themeRef past this transition's theme.
@@ -200,7 +210,13 @@ export function ThemeProvider({ initialTheme, children }: { initialTheme: Theme;
       );
     }).catch(() => { /* transition skipped; the theme is already applied */ });
 
-    transition.finished.finally(() => root.classList.remove(TRANSITION_CLASS));
+    transition.finished
+      .catch(() => { /* ignore skipped transition rejection */ })
+      .finally(() => {
+        if (transitionIdRef.current === transitionId) {
+          root.classList.remove(TRANSITION_CLASS);
+        }
+      });
     return next;
   };
 

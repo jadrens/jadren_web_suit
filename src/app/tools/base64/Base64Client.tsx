@@ -13,12 +13,28 @@ import {
 } from "@mui/material";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import Footer from "@components/ui/layout/Footer";
-import { Snackbar } from "@components/ui/feedback/toast";
+import { toast } from "@components/ui/feedback/toast";
 import { useI18n } from "@lib/i18n/app";
 import { useDocumentTitle } from "@hooks/app/useDocumentTitle";
 import { alpha } from "@mui/material";
 
 type Mode = "auto" | "encode" | "decode";
+
+function hasControlCharacters(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (
+      (code >= 0x00 && code <= 0x08) ||
+      code === 0x0b ||
+      code === 0x0c ||
+      (code >= 0x0e && code <= 0x1f) ||
+      code === 0x7f
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function tryDecodeBase64(value: string): string | null {
   const normalized = value.trim();
@@ -29,7 +45,8 @@ function tryDecodeBase64(value: string): string | null {
   if (
     !compact ||
     compact.length % 4 === 1 ||
-    !/^[A-Za-z0-9+/]*={0,2}$/.test(compact)
+    (compact.includes("=") && compact.length % 4 !== 0) ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(compact)
   ) {
     return null;
   }
@@ -37,6 +54,9 @@ function tryDecodeBase64(value: string): string | null {
   try {
     const padded = compact + "=".repeat((4 - (compact.length % 4)) % 4);
     const binary = atob(padded);
+    if (btoa(binary).replace(/=+$/, "") !== compact.replace(/=+$/, "")) {
+      return null;
+    }
     const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
     // Fatal decoding prevents ordinary text that merely matches the Base64
     // alphabet (for example, "test") from being treated as Base64.
@@ -56,11 +76,8 @@ export default function Base64Client() {
   const [output, setOutput] = useState("");
   const [convertedAs, setConvertedAs] = useState<"encode" | "decode" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ open: boolean; message: string; severity: "success" | "error" }>({
-    open: false,
-    message: "",
-    severity: "success",
-  });
+
+  const isInputEmpty = mode === "encode" ? input.length === 0 : !input.trim();
 
   const fail = (message: string) => {
     setOutput("");
@@ -80,7 +97,7 @@ export default function Base64Client() {
 
   const handleConvert = () => {
     setError(null);
-    if (!input.trim()) {
+    if (isInputEmpty) {
       setOutput("");
       setConvertedAs(null);
       return;
@@ -88,7 +105,7 @@ export default function Base64Client() {
     try {
       if (mode === "decode" || mode === "auto") {
         const decoded = tryDecodeBase64(input);
-        if (decoded !== null) {
+        if (decoded !== null && (mode === "decode" || !hasControlCharacters(decoded))) {
           setOutput(decoded);
           setConvertedAs("decode");
           return;
@@ -99,24 +116,13 @@ export default function Base64Client() {
         }
       }
 
-      if (mode === "encode" || mode === "auto") {
-        // Use TextEncoder for proper UTF-8 handling
-        const encoder = new TextEncoder();
-        const bytes = encoder.encode(input);
-        let binary = "";
-        bytes.forEach((b) => (binary += String.fromCharCode(b)));
-        setOutput(btoa(binary));
-        setConvertedAs("encode");
-      } else {
-        const binary = atob(input.trim());
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) {
-          bytes[i] = binary.charCodeAt(i);
-        }
-        const decoder = new TextDecoder("utf-8");
-        setOutput(decoder.decode(bytes));
-        setConvertedAs("decode");
-      }
+      // Use TextEncoder for proper UTF-8 handling
+      const encoder = new TextEncoder();
+      const bytes = encoder.encode(input);
+      let binary = "";
+      bytes.forEach((b) => (binary += String.fromCharCode(b)));
+      setOutput(btoa(binary));
+      setConvertedAs("encode");
     } catch {
       fail(mode === "decode" ? t.tools.base64.invalidBase64 : t.tools.base64.invalidInput);
     }
@@ -126,9 +132,9 @@ export default function Base64Client() {
     if (!output) return;
     try {
       await navigator.clipboard.writeText(output);
-      setToast({ open: true, message: t.tools.base64.copied, severity: "success" });
+      toast.success(t.tools.base64.copied);
     } catch {
-      setToast({ open: true, message: t.tools.base64.copyFailed, severity: "error" });
+      toast.error(t.tools.base64.copyFailed);
     }
   };
 
@@ -210,7 +216,7 @@ export default function Base64Client() {
             <Button
               variant="contained"
               onClick={handleConvert}
-              disabled={!input.trim()}
+              disabled={isInputEmpty}
               sx={{
                 px: 5,
                 py: 1.2,
@@ -280,17 +286,6 @@ export default function Base64Client() {
         </Box>
       </Box>
       <Footer />
-
-      <Snackbar
-        open={toast.open}
-        autoHideDuration={2000}
-        onClose={() => setToast({ ...toast, open: false })}
-        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-      >
-        <Alert severity={toast.severity} variant="filled" sx={{ borderRadius: 2 }}>
-          {toast.message}
-        </Alert>
-      </Snackbar>
     </div>
   );
 }

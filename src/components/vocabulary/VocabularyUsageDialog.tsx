@@ -30,8 +30,8 @@ function VocabularyUsageDialogContent({ open, locale, collections, initialCollec
   useEffect(() => {
     if (!open) { wasOpen.current = false; return; }
     if (wasOpen.current) return;
-    wasOpen.current = true;
     const timer = window.setTimeout(() => {
+      wasOpen.current = true;
       setCollectionId(collections.some(item => item.collectionId === initialCollectionId) ? initialCollectionId! : (collections[0]?.collectionId || ""));
       setWord(""); setUsage(""); setError(""); setSaving(false); setCollectionDialogOpen(false); pending.current = null;
     }, 0);

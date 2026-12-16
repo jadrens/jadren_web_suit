@@ -85,6 +85,7 @@ export default function StroopClient() {
   const [summary, setSummary] = useState<StroopSummary | null>(null);
 
   const recordsRef = useRef<StroopResponseRecord[]>([]);
+  const activeTrialRef = useRef<StroopTrial | null>(null);
   const trialStartRef = useRef(0);
   const flashTimerRef = useRef<number | null>(null);
   const settingsRef = useRef(settings);
@@ -124,6 +125,7 @@ export default function StroopClient() {
     const cur = settingsRef.current;
     const first = generateStroopTrial(0, cur, null);
     recordsRef.current = [];
+    activeTrialRef.current = first;
     setTotalTrials(cur.trials);
     setSummary(null);
     setFlash("none");
@@ -133,10 +135,11 @@ export default function StroopClient() {
   }, []);
 
   const chooseColor = useCallback((color: StroopColorId) => {
-    if (phase !== "running" || !trial) return;
+    const currentTrial = activeTrialRef.current;
+    if (phase !== "running" || !currentTrial) return;
     const rtMs = Math.max(0, Math.round(performance.now() - trialStartRef.current));
-    const isCorrect = color === trial.expected;
-    const nextRecords = [...recordsRef.current, { trial, chosen: color, isCorrect, rtMs }];
+    const isCorrect = color === currentTrial.expected;
+    const nextRecords = [...recordsRef.current, { trial: currentTrial, chosen: color, isCorrect, rtMs }];
     recordsRef.current = nextRecords;
 
     if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
@@ -144,6 +147,7 @@ export default function StroopClient() {
     flashTimerRef.current = window.setTimeout(() => setFlash("none"), 220);
 
     if (nextRecords.length >= totalTrials) {
+      activeTrialRef.current = null;
       const result = summarizeStroopSession(nextRecords);
       setSummary(result);
       setPhase("result");
@@ -158,10 +162,11 @@ export default function StroopClient() {
       return;
     }
 
-    const next = generateStroopTrial(nextRecords.length, settingsRef.current, trial);
+    const next = generateStroopTrial(nextRecords.length, settingsRef.current, currentTrial);
+    activeTrialRef.current = next;
     setTrial(next);
     trialStartRef.current = performance.now();
-  }, [phase, totalTrials, trial]);
+  }, [phase, totalTrials]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -175,6 +180,7 @@ export default function StroopClient() {
       if (phase === "running") {
         if (event.key === "Escape") {
           event.preventDefault();
+          activeTrialRef.current = null;
           setPhase("idle");
           setTrial(null);
           return;
@@ -187,8 +193,9 @@ export default function StroopClient() {
         return;
       }
 
-      const isButton = target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement;
-      if (!isButton && (event.key === "Enter" || event.key === " ")) {
+      const isInteractiveTarget = target instanceof HTMLElement
+        && Boolean(target.closest("button, a, [role='button'], [role='switch'], [role='checkbox'], [role='slider']"));
+      if (!isInteractiveTarget && (event.key === "Enter" || event.key === " ")) {
         event.preventDefault();
         startSession();
       }
@@ -354,7 +361,7 @@ export default function StroopClient() {
                     <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
                       {copy.stage.trialProgress(trial.index + 1, totalTrials)}
                     </Typography>
-                    <Button size="small" color="inherit" onClick={() => { setPhase("idle"); setTrial(null); }} sx={{ color: "text.secondary" }}>
+                    <Button size="small" color="inherit" onClick={() => { activeTrialRef.current = null; setPhase("idle"); setTrial(null); }} sx={{ color: "text.secondary" }}>
                       {copy.stage.stop}
                     </Button>
                   </Stack>

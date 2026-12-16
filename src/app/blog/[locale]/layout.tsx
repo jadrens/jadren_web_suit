@@ -12,6 +12,6 @@ export default async function BlogLocaleLayout({
   params: Promise<{ locale: string }>;
 }) {
   const { locale } = await params;
-  if (!(locale in CONTENT_LANG)) notFound();
+  if (!Object.hasOwn(CONTENT_LANG, locale)) notFound();
   return <div lang={CONTENT_LANG[locale as keyof typeof CONTENT_LANG]}>{children}</div>;
 }

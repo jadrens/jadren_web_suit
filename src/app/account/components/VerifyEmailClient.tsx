@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import {
   Alert,
   Box,
@@ -33,7 +33,15 @@ interface VerifyEmailClientProps {
   initialExpiresAt: number | null;
 }
 
-function formatTimestamp(timestamp: number, locale: "en" | "zh") {
+const emptySubscribe = () => () => {};
+
+function useHydrated() {
+  return useSyncExternalStore(emptySubscribe, () => true, () => false);
+}
+
+function formatTimestamp(timestamp: number, locale: "en" | "zh"): string | null {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return null;
   return new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en-US", {
     year: "numeric",
     month: "2-digit",
@@ -42,7 +50,7 @@ function formatTimestamp(timestamp: number, locale: "en" | "zh") {
     minute: "2-digit",
     second: "2-digit",
     hour12: locale === "en",
-  }).format(new Date(timestamp));
+  }).format(date);
 }
 
 export default function VerifyEmailClient({
@@ -146,6 +154,10 @@ export default function VerifyEmailClient({
     }
   }
 
+  const hydrated = useHydrated();
+  const formattedSentAt = hydrated && sentAt !== null ? formatTimestamp(sentAt, locale) : null;
+  const formattedExpiresAt = hydrated && expiresAt !== null ? formatTimestamp(expiresAt, locale) : null;
+
   return (
     <AuthPageShell
       eyebrow={copy.eyebrow}
@@ -173,11 +185,11 @@ export default function VerifyEmailClient({
                     ? copy.sent
                     : copy.initiallySent}
               </span>
-              {notice !== "success" && sentAt !== null && expiresAt !== null ? (
+              {notice !== "success" && formattedSentAt && formattedExpiresAt ? (
                 <Typography variant="caption" component="div">
-                  {copy.sentAt}: {formatTimestamp(sentAt, locale)}
+                  {copy.sentAt}: {formattedSentAt}
                   <br />
-                  {copy.expiresAt}: {formatTimestamp(expiresAt, locale)}
+                  {copy.expiresAt}: {formattedExpiresAt}
                 </Typography>
               ) : null}
             </Stack>

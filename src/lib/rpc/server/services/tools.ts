@@ -2,6 +2,7 @@ import dnsPromises from "dns/promises";
 import type { CaaRecord, MxRecord, NaptrRecord, SoaRecord, SrvRecord } from "dns";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -131,8 +132,9 @@ function formatCaa(records: CaaRecord[]) {
  * IPv6: 2001:db8::1  → 1.0.0.0.…8.b.d.0.1.0.0.2.ip6.arpa
  */
 function ipToArpa(input: string): string {
-  let ip = input;
-  if (ip.includes(":")) {
+  const version = isIP(input);
+  if (version === 6) {
+    let ip = input;
     // Canonical hex form, e.g. "::ffff:1.2.3.4" -> "::ffff:102:304".
     try {
       ip = new URL(`http://[${ip}]/`).hostname.slice(1, -1);
@@ -153,9 +155,10 @@ function ipToArpa(input: string): string {
     const nibbles = expanded.replace(/:/g, "").split("").reverse().join(".");
     return `${nibbles}.ip6.arpa`;
   }
-  const octets = ip.split(".");
-  if (octets.length !== 4) return ip;
-  return `${octets.reverse().join(".")}.in-addr.arpa`;
+  if (version === 4) {
+    return `${input.split(".").reverse().join(".")}.in-addr.arpa`;
+  }
+  return input;
 }
 
 async function resolveWithNative(hostname: string, rrtype: string): Promise<DnsRecord[]> {
@@ -200,7 +203,7 @@ const DOH_JSON_ENDPOINT = "https://dns.alidns.com/resolve";
 async function resolveWithDoH(hostname: string, rrtype: string): Promise<DnsSection> {
   const res = await fetch(
     `${DOH_JSON_ENDPOINT}?name=${encodeURIComponent(hostname)}&type=${rrtype}`,
-    { headers: { Accept: "application/dns-json" } }
+    { headers: { Accept: "application/dns-json" }, signal: AbortSignal.timeout(8_000) }
   );
   if (!res.ok) throw new Error(`DNS-over-HTTPS failed: ${res.status}`);
   const data = await res.json();
@@ -277,9 +280,21 @@ async function fetchLeakQueries(domain: string, token: string): Promise<LeakQuer
 
 // --- IP geolocation --------------------------------------------------------
 
-// Pro-only key (higher rate limit), used server-side so it is not exposed to clients.
-const IP_API_PRO_KEY = "O40YckkbgRCMWLu";
 const IP_API_FIELDS = "66846719";
+const HOSTNAME_RE =
+  /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+
+const ipGeoLimiter = () =>
+  sharedLimiter("ip_geo_requests", [
+    { windowMs: 60_000, limit: 60 },
+    { windowMs: 60 * 60_000, limit: 600 },
+  ]);
+
+const dnsLeakLimiter = () =>
+  sharedLimiter("dns_leak_requests", [
+    { windowMs: 60_000, limit: 30 },
+    { windowMs: 60 * 60_000, limit: 300 },
+  ]);
 
 // --- Pronunciation ---------------------------------------------------------
 
@@ -332,14 +347,25 @@ export const toolsService: ServiceImpl<typeof ToolsService> = {
     };
   },
 
-  async lookupIpGeo(request) {
-    const { ip } = request;
+  async lookupIpGeo(request, context) {
+    const ip = request.ip.trim();
     if (!ip) throw apiFailure('Missing "ip" query parameter', 400, "missing_ip");
+    if (!isIP(ip) && !HOSTNAME_RE.test(ip)) {
+      throw apiFailure("Invalid IP address or hostname", 400, "invalid_ip");
+    }
+    if (!ipGeoLimiter().consume(requestIp(headersOf(context)))) {
+      context.responseHeader.set("Retry-After", "60");
+      throw apiFailure("Too many IP geolocation lookups. Try again in a minute.", 429, "rate_limited");
+    }
 
-    // Try the pro API first, then fall back to the free tier.
+    // Try the pro API over HTTPS when configured, then fall back to the free tier.
+    const proKey = process.env.IP_API_PRO_KEY?.trim();
+    const encodedIp = encodeURIComponent(ip);
     const urls = [
-      `http://pro.ip-api.com/json/${encodeURIComponent(ip)}?fields=${IP_API_FIELDS}&key=${IP_API_PRO_KEY}`,
-      `http://ip-api.com/json/${encodeURIComponent(ip)}?fields=${IP_API_FIELDS}`,
+      ...(proKey
+        ? [`https://pro.ip-api.com/json/${encodedIp}?fields=${IP_API_FIELDS}&key=${encodeURIComponent(proKey)}`]
+        : []),
+      `http://ip-api.com/json/${encodedIp}?fields=${IP_API_FIELDS}`,
     ];
     let lastError: string | null = null;
     for (const url of urls) {
@@ -396,11 +422,12 @@ export const toolsService: ServiceImpl<typeof ToolsService> = {
     }
   },
 
-  async checkDnsLeak(request) {
+  async checkDnsLeak(request, context) {
     const token = process.env.DNS_MANAGER_TOKEN;
     if (!token) throw apiFailure("Server not configured: missing DNS_MANAGER_TOKEN", 500, "not_configured");
 
     const { domains } = request;
+    if (domains.length > 20) throw apiFailure("Maximum 20 domains per request", 400, "too_many_domains");
     // Strict domain validation: only *.track.rayne.cn.
     for (const domain of domains) {
       if (!TRACK_DOMAIN_RE.test(domain)) {
@@ -411,7 +438,10 @@ export const toolsService: ServiceImpl<typeof ToolsService> = {
         );
       }
     }
-    if (domains.length > 20) throw apiFailure("Maximum 20 domains per request", 400, "too_many_domains");
+    if (!dnsLeakLimiter().consume(requestIp(headersOf(context)))) {
+      context.responseHeader.set("Retry-After", "60");
+      throw apiFailure("Too many DNS leak checks. Try again in a minute.", 429, "rate_limited");
+    }
 
     const results = await Promise.all(
       domains.map(async (domain) => {
@@ -462,7 +492,11 @@ export const toolsService: ServiceImpl<typeof ToolsService> = {
 
   async searchPosts(request) {
     const query = request.query.trim();
-    const locale = (request.locale || "en") as Locale;
+    const rawLocale = request.locale.trim() || "en";
+    if (rawLocale !== "en" && rawLocale !== "zh") {
+      throw apiFailure("Invalid locale", 400, "invalid_locale");
+    }
+    const locale: Locale = rawLocale;
     const index = await getSearchIndex(locale);
     const tags = Object.keys(index.postsByTag);
     if (!query) return { results: [], tags };

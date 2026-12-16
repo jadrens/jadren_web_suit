@@ -35,7 +35,8 @@ export default function BouncingAvatar() {
 
   // Start when user clicks footer avatar
   useEffect(() => {
-    const avatarEl = document.querySelector('footer img[alt="jadren"]');
+    let cancelled = false;
+    const avatarEl = document.querySelector<HTMLElement>('footer img[alt="jadren"]');
     const handleClick = () => {
       if (hasStarted.current) return;
       hasStarted.current = true;
@@ -53,14 +54,27 @@ export default function BouncingAvatar() {
 
       // matter-js is only needed once the easter egg starts, so keep it out of the page bundle.
       void import("matter-js").then(({ default: Matter }) => {
+        if (cancelled) return;
         matterRef.current = Matter;
         setVisible(true);
-        avatarEl?.remove();
+        if (avatarEl) {
+          avatarEl.style.visibility = "hidden";
+        }
+      }).catch(() => {
+        if (!cancelled) {
+          hasStarted.current = false;
+        }
       });
     };
 
     avatarEl?.addEventListener("click", handleClick);
-    return () => avatarEl?.removeEventListener("click", handleClick);
+    return () => {
+      cancelled = true;
+      avatarEl?.removeEventListener("click", handleClick);
+      if (avatarEl && avatarEl.style.visibility === "hidden") {
+        avatarEl.style.visibility = "";
+      }
+    };
   }, []);
 
   function spawnFragments(x: number, y: number, speed: number, radius: number, avatarAngle: number) {

@@ -92,7 +92,9 @@ export default function LlmApiProfiles() {
 
   const snapshot = JSON.stringify({ profiles, models });
   const isDirty = loaded && snapshot !== savedSnapshot;
-  const hasInvalidModels = models.some((model) => !model.providerId || !model.modelId.trim());
+  const hasInvalidModels = models.some(
+    (model) => !model.providerId || !profiles.some((p) => p.id === model.providerId) || !model.modelId.trim(),
+  );
   useUnsavedChanges(isDirty, copy.unsaved);
 
   useEffect(() => {
@@ -188,7 +190,11 @@ export default function LlmApiProfiles() {
     try {
       const endpoint = resolveLlmEndpoint(provider.type, provider.baseUrl).replace(/\/(?:chat\/completions|responses|messages)$/i, "/models");
       const headers: Record<string, string> = provider.type === "claude"
-        ? { ...(provider.token ? { "x-api-key": provider.token } : {}), "anthropic-version": "2023-06-01" }
+        ? {
+          ...(provider.token ? { "x-api-key": provider.token } : {}),
+          "anthropic-version": "2023-06-01",
+          "anthropic-dangerous-direct-browser-access": "true",
+        }
         : provider.token ? { Authorization: `Bearer ${provider.token}` } : {};
       const response = await fetch(endpoint, { headers });
       if (!response.ok) throw new Error(`${response.status} ${response.statusText}`.trim());
@@ -229,7 +235,19 @@ export default function LlmApiProfiles() {
           sx={{ minWidth: 0, maxWidth: 320, flex: 1, "& .MuiInputBase-input": { fontWeight: 700 } }}
         /> : <Typography sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 700 }}>{profile.name || suggestedProfileName(profile.baseUrl, profile.type)}</Typography>}
         {editingId !== profile.id && <IconButton size="small" aria-label={copy.renameHint} title={copy.renameHint} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setEditingId(profile.id); }} sx={{ ml: "auto", width: 40, height: 40, flexShrink: 0 }}><EditRoundedIcon fontSize="small" /></IconButton>}
-        <IconButton size="small" color="error" aria-label={copy.delete} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setProfiles((items) => items.filter((item) => item.id !== profile.id)); }} sx={{ ml: editingId === profile.id ? "auto" : .5, mr: 1, width: 40, height: 40, flexShrink: 0 }}><DeleteOutlineRoundedIcon /></IconButton>
+        <IconButton
+          size="small"
+          color="error"
+          aria-label={copy.delete}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            setProfiles((items) => items.filter((item) => item.id !== profile.id));
+            setModels((items) => items.map((item) => item.providerId === profile.id ? { ...item, providerId: "" } : item));
+            setEditingId((current) => current === profile.id ? null : current);
+          }}
+          sx={{ ml: editingId === profile.id ? "auto" : .5, mr: 1, width: 40, height: 40, flexShrink: 0 }}
+        ><DeleteOutlineRoundedIcon /></IconButton>
       </Box>
       </AccordionSummary>
       <AccordionDetails sx={{ px: 2.25, pb: 2.25, pt: 1 }}>
@@ -265,21 +283,23 @@ export default function LlmApiProfiles() {
         </AccordionSummary>
         <AccordionDetails sx={{ px: 2.25, pb: 2.25, pt: 1 }}>
         <Stack spacing={2}>
-          <FormControl fullWidth><InputLabel>{copy.provider}</InputLabel><Select label={copy.provider} value={model.providerId} onChange={(e) => updateModel(model.id, { providerId: e.target.value })}>{profiles.map((provider) => <MenuItem key={provider.id} value={provider.id}>{provider.name || suggestedProfileName(provider.baseUrl, provider.type)}</MenuItem>)}</Select></FormControl>
           {(() => {
             const provider = profiles.find((item) => item.id === model.providerId);
             const directory = provider ? modelDirectories[provider.id] : undefined;
-            return <Autocomplete
-              freeSolo
-              options={directory?.options || []}
-              value={model.modelId || null}
-              inputValue={model.modelId}
-              loading={directory?.loading || false}
-              onOpen={() => { if (provider?.baseUrl) void loadModels(provider); }}
-              onInputChange={(_event, value, reason) => { if (reason === "input" || reason === "clear") updateModel(model.id, { modelId: value }); }}
-              onChange={(_event, value) => updateModel(model.id, { modelId: typeof value === "string" ? value : "" })}
-              renderInput={(params) => <TextField {...params} fullWidth label={copy.modelId} placeholder="gpt-5 / claude-sonnet-4-6" helperText={directory?.loading ? copy.loadingModels : directory?.error || copy.modelAutoCompleteHelp} />}
-            />;
+            return <>
+              <FormControl fullWidth><InputLabel>{copy.provider}</InputLabel><Select label={copy.provider} value={provider ? model.providerId : ""} onChange={(e) => updateModel(model.id, { providerId: e.target.value })}>{profiles.map((p) => <MenuItem key={p.id} value={p.id}>{p.name || suggestedProfileName(p.baseUrl, p.type)}</MenuItem>)}</Select></FormControl>
+              <Autocomplete
+                freeSolo
+                options={directory?.options || []}
+                value={model.modelId || null}
+                inputValue={model.modelId}
+                loading={directory?.loading || false}
+                onOpen={() => { if (provider?.baseUrl) void loadModels(provider); }}
+                onInputChange={(_event, value, reason) => { if (reason === "input" || reason === "clear") updateModel(model.id, { modelId: value }); }}
+                onChange={(_event, value) => updateModel(model.id, { modelId: typeof value === "string" ? value : "" })}
+                renderInput={(params) => <TextField {...params} fullWidth label={copy.modelId} placeholder="gpt-5 / claude-sonnet-4-6" helperText={directory?.loading ? copy.loadingModels : directory?.error || copy.modelAutoCompleteHelp} />}
+              />
+            </>;
           })()}
         </Stack>
         </AccordionDetails>

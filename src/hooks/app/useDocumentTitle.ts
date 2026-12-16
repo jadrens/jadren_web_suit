@@ -14,8 +14,5 @@ export function useDocumentTitle(title: string, suffix: string = SITE_CONFIG.sit
   useEffect(() => {
     const full = title && suffix ? `${title} | ${suffix}` : title || suffix;
     document.title = full;
-    return () => {
-      document.title = SITE_CONFIG.siteName;
-    };
   }, [title, suffix]);
 }

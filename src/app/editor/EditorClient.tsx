@@ -52,7 +52,7 @@ import { useAuth } from "@lib/client-api/use-auth";
 import { authSession } from "@lib/client-api/session";
 import { isEditorAccountCurrent, shouldInitializeEditor } from "./session-guard";
 import Link from "next/link";
-import VditorEditor from "./VditorEditor";
+import VditorEditor, { type VditorEditorHandle } from "./VditorEditor";
 import { useUnsavedChanges } from "@hooks/useUnsavedChanges";
 
 const blankArticle = (locale: Locale): EditorArticle => ({
@@ -102,6 +102,7 @@ function EditorSession({ auth }: { auth: ReturnType<typeof useAuth> }) {
   const accountId = auth.user?.userId;
   const mounted = useRef(false);
   const initialized = useRef(false);
+  const editorRef = useRef<VditorEditorHandle>(null);
   const isCurrent = useCallback(() => Boolean(mounted.current && accountId && isEditorAccountCurrent(accountId, authSession.getSnapshot())), [accountId]);
   useEffect(() => {
     mounted.current = true;
@@ -220,12 +221,23 @@ function EditorSession({ auth }: { auth: ReturnType<typeof useAuth> }) {
     () => [...new Set(tagsText.split(",").map((tag) => tag.trim()).filter(Boolean))],
     [tagsText]
   );
+  const getLiveArticle = useCallback((): EditorArticle => {
+    const liveContent = editorRef.current?.getValue();
+    return liveContent !== undefined && liveContent !== article.content
+      ? { ...article, content: liveContent }
+      : article;
+  }, [article]);
+
   const isDirty = useMemo(
     () => articleFingerprint(article, normalizedTags) !== savedFingerprint,
     [article, normalizedTags, savedFingerprint]
   );
   useUnsavedChanges(isDirty, copy.unsavedChanges);
-  const confirmDiscard = () => !isDirty || window.confirm(copy.unsavedChanges);
+  const confirmDiscard = () => {
+    const liveArticle = getLiveArticle();
+    const dirty = articleFingerprint(liveArticle, normalizedTags) !== savedFingerprint;
+    return !dirty || window.confirm(copy.unsavedChanges);
+  };
   const selectWithConfirmation = (next: EditorArticle | EditorArticleSummary) => {
     if (busy || !confirmDiscard()) return Promise.resolve(false);
     return selectArticle(next);
@@ -258,10 +270,11 @@ function EditorSession({ auth }: { auth: ReturnType<typeof useAuth> }) {
     setBusy(true);
     setMessage(null);
     try {
-      const result = { pendingId: await editorApi.saveDraft({ ...article, tags: normalizedTags }) };
+      const currentArticle = getLiveArticle();
+      const result = { pendingId: await editorApi.saveDraft({ ...currentArticle, tags: normalizedTags }) };
       if (!isCurrent()) return null;
       const next = {
-        ...article,
+        ...currentArticle,
         pendingId: result.pendingId,
         published: false,
         tags: normalizedTags,
@@ -278,7 +291,7 @@ function EditorSession({ auth }: { auth: ReturnType<typeof useAuth> }) {
       } catch {
         if (isCurrent()) setMessage({ severity: "error", text: `${isAdmin ? copy.savedAdmin : copy.submitted} — ${copy.loadFailed}` });
       }
-      return result.pendingId;
+      return { pendingId: result.pendingId, article: next };
     } catch (error) {
       if (isCurrent()) setMessage({ severity: "error", text: error instanceof Error ? error.message : copy.saveFailed });
       return null;
@@ -288,14 +301,14 @@ function EditorSession({ auth }: { auth: ReturnType<typeof useAuth> }) {
   };
 
   const publish = async () => {
-    const pendingId = await save();
-    if (!pendingId || !isCurrent()) return;
+    const saved = await save();
+    if (!saved || !isCurrent()) return;
     setBusy(true);
     try {
-      const result = await editorApi.publishDraft(pendingId, approvalMessage);
+      const result = await editorApi.publishDraft(saved.pendingId, approvalMessage);
       if (!isCurrent()) return;
       const publishedArticle = {
-        ...article,
+        ...saved.article,
         postId: result.postId,
         pendingId: null,
         published: true,
@@ -614,7 +627,11 @@ function EditorSession({ auth }: { auth: ReturnType<typeof useAuth> }) {
             <Button
               color="inherit"
               startIcon={<VisibilityRoundedIcon />}
-              onClick={() => setPreviewOpen(true)}
+              onClick={() => {
+                const liveArticle = getLiveArticle();
+                if (liveArticle !== article) setArticle(liveArticle);
+                setPreviewOpen(true);
+              }}
             >
               {copy.preview}
             </Button>
@@ -895,6 +912,7 @@ function EditorSession({ auth }: { auth: ReturnType<typeof useAuth> }) {
         </Dialog>
 
         <VditorEditor
+          ref={editorRef}
           value={article.content}
           disabled={busy}
           locale={locale}

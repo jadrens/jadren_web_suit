@@ -9,6 +9,7 @@ export interface SpatialSpanSettings {
   pace: SpatialPace;
   length: number;
   adaptive: boolean;
+  sound: boolean;
 }
 
 export interface SpatialSpanStats {
@@ -35,6 +36,7 @@ export const DEFAULT_SPATIAL_SETTINGS: SpatialSpanSettings = {
   pace: "normal",
   length: 4,
   adaptive: true,
+  sound: true,
 };
 
 export const EMPTY_SPATIAL_STATS: SpatialSpanStats = {
@@ -157,6 +159,7 @@ export function normalizeSpatialSettings(raw: unknown): SpatialSpanSettings {
     pace,
     length,
     adaptive: typeof input.adaptive === "boolean" ? input.adaptive : DEFAULT_SPATIAL_SETTINGS.adaptive,
+    sound: typeof input.sound === "boolean" ? input.sound : DEFAULT_SPATIAL_SETTINGS.sound,
   };
 }
 

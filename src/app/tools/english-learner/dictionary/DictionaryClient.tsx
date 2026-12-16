@@ -53,6 +53,27 @@ const POS: Record<string, { en: string; zh: string }> = {
   determiner: { en: "determiner", zh: "限定词" }, abbreviation: { en: "abbreviation", zh: "缩写" },
 };
 
+const POS_COLORS: Record<string, "primary" | "secondary" | "success" | "info" | "warning" | "error" | "default"> = {
+  noun: "primary",
+  verb: "secondary",
+  adjective: "success",
+  adverb: "info",
+  preposition: "warning",
+  conjunction: "warning",
+  pronoun: "error",
+  exclamation: "error",
+  determiner: "info",
+  abbreviation: "default",
+};
+
+function labelChipColor(key: string): "primary" | "secondary" | "success" | "info" | "warning" | "default" {
+  const lower = key.toLowerCase();
+  if (lower.includes("cefr")) return "primary";
+  if (lower.includes("oxford")) return "info";
+  if (lower.includes("cet") || lower.includes("ielts") || lower.includes("toefl") || lower.includes("gre")) return "success";
+  return "default";
+}
+
 function cleanDisplayWord(value: string) {
   return value.replace(/[ˈˌ·]/g, "");
 }
@@ -61,24 +82,51 @@ function directionFor(value: string): Direction {
   return /\p{Script=Han}/u.test(value) ? "zh-en" : "en-zh";
 }
 
-function SenseView({ sense, labels }: { sense: Sense; labels: { examples: string; reference: string } }) {
+function SenseView({
+  sense,
+  labels,
+  onSelectRef,
+}: {
+  sense: Sense;
+  labels: { examples: string; reference: string };
+  onSelectRef?: (word: string) => void;
+}) {
   const meta = [...(sense.grammar || []), ...(sense.patterns || []), ...(sense.registers || [])];
-  return <Box sx={{ display: "grid", gridTemplateColumns: "minmax(22px, auto) 1fr", gap: 1.25, py: 1.5 }}>
-    <Typography color="text.secondary" sx={{ fontWeight: 700 }}>{sense.number || "•"}</Typography>
-    <Stack spacing={0.75} sx={{ minWidth: 0 }}>
-      {sense.definition_en && <Typography sx={{ fontWeight: 600 }}>{sense.definition_en}</Typography>}
-      {sense.definition_zh && <Typography color="text.secondary">{sense.definition_zh}</Typography>}
-      {meta.length > 0 && <Stack direction="row" useFlexGap spacing={0.75} sx={{ flexWrap: "wrap" }}>{meta.map((item, index) => <Chip key={`${item}-${index}`} size="small" variant="outlined" label={item} />)}</Stack>}
-      {(sense.examples || []).length > 0 && <Box sx={{ pl: 1.5, mt: 0.5, borderLeft: 2, borderColor: "divider" }}>
-        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>{labels.examples}</Typography>
-        {(sense.examples || []).map((example, index) => <Box key={index} sx={{ mt: 0.5 }}>
-          {example.en && <Typography variant="body2" sx={{ fontStyle: "italic" }}>{example.en}</Typography>}
-          {example.zh && <Typography variant="body2" color="text.secondary">{example.zh}</Typography>}
-        </Box>)}
+  const refs = (sense.refs || [])
+    .map(ref => ({
+      label: cleanDisplayWord(ref.display_target || ref.target || "").trim(),
+      target: cleanDisplayWord(ref.target || ref.display_target || "").trim(),
+    }))
+    .filter(ref => Boolean(ref.label));
+  return <Box sx={{ display: "grid", gridTemplateColumns: "28px minmax(0, 1fr)", gap: 1.5, py: 2 }}>
+    <Box sx={{ width: 26, height: 26, mt: 0.15, borderRadius: 1.5, display: "grid", placeItems: "center", bgcolor: "action.selected", color: "primary.main", fontSize: "0.8rem", fontWeight: 800 }}>
+      {sense.number || "•"}
+    </Box>
+    <Stack spacing={0.9} sx={{ minWidth: 0 }}>
+      {sense.definition_en && <Typography sx={{ fontWeight: 600, fontSize: "1rem", lineHeight: 1.55, color: "text.primary" }}>{sense.definition_en}</Typography>}
+      {sense.definition_zh && <Typography sx={{ color: "text.secondary", fontSize: "0.95rem", lineHeight: 1.6 }}>{sense.definition_zh}</Typography>}
+      {meta.length > 0 && <Stack direction="row" useFlexGap spacing={0.75} sx={{ flexWrap: "wrap", pt: 0.25 }}>{meta.map((item, index) => <Chip key={`${item}-${index}`} size="small" variant="outlined" label={item} sx={{ height: 24, fontSize: "0.75rem", borderRadius: 1.5 }} />)}</Stack>}
+      {(sense.examples || []).length > 0 && <Box sx={{ px: 1.75, py: 1.25, mt: 0.5, borderRadius: 2, borderLeft: 3, borderColor: "primary.main", bgcolor: "action.hover" }}>
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", fontWeight: 750, letterSpacing: "0.06em", textTransform: "uppercase", mb: 0.75 }}>{labels.examples}</Typography>
+        <Stack spacing={1}>
+          {(sense.examples || []).map((example, index) => <Box key={index}>
+            {example.en && <Typography variant="body2" sx={{ fontStyle: "italic", color: "text.primary", lineHeight: 1.55 }}>{example.en}</Typography>}
+            {example.zh && <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.55, mt: 0.15 }}>{example.zh}</Typography>}
+          </Box>)}
+        </Stack>
       </Box>}
-      {(sense.refs || []).length > 0 && <Typography variant="body2" color="text.secondary">
-        {labels.reference}: {(sense.refs || []).map(ref => cleanDisplayWord(ref.display_target || ref.target || "")).filter(Boolean).join(" · ")}
-      </Typography>}
+      {refs.length > 0 && <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center", pt: 0.5 }}>
+        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>{labels.reference}:</Typography>
+        {refs.map((ref, index) => <Chip
+          key={`${ref.target}-${index}`}
+          size="small"
+          variant="outlined"
+          color="primary"
+          label={ref.label}
+          onClick={onSelectRef ? () => onSelectRef(ref.target) : undefined}
+          sx={{ height: 24, fontSize: "0.75rem", fontWeight: 600, borderRadius: 1.5 }}
+        />)}
+      </Stack>}
     </Stack>
   </Box>;
 }
@@ -132,8 +180,10 @@ export function DictionaryLookup({ initialWord = "", embedded = false }: { initi
 
   useEffect(() => {
     if (!initialWord.trim() || initialLookupRef.current) return;
-    initialLookupRef.current = true;
-    const timer = window.setTimeout(() => void lookup(initialWord), 0);
+    const timer = window.setTimeout(() => {
+      initialLookupRef.current = true;
+      void lookup(initialWord);
+    }, 0);
     return () => window.clearTimeout(timer);
   // The initial word is intentionally looked up only once per mounted panel.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -161,7 +211,7 @@ export function DictionaryLookup({ initialWord = "", embedded = false }: { initi
     recognitionRef.current = recognition;
     try { recognition.start(); } catch { recognitionRef.current = null; setListening(false); toast.warning(copy.dictationFailed); }
   };
-  useEffect(() => () => recognitionRef.current?.abort(), []);
+  useEffect(() => () => { requestRef.current++; recognitionRef.current?.abort(); }, []);
   const groupedSenses = useMemo(() => {
     const groups = new Map<string, Sense[]>();
     for (const sense of result?.entry.senses || []) {
@@ -173,35 +223,35 @@ export function DictionaryLookup({ initialWord = "", embedded = false }: { initi
 
   return <>
     <Box component={embedded ? "div" : "main"} className={embedded ? undefined : "page-below-navbar"} sx={{ flex: 1, px: embedded ? 0 : 3, py: embedded ? 0 : { xs: 5, md: 8 } }}>
-      <Box sx={{ width: "100%", maxWidth: 900, mx: "auto" }}>
+      <Box sx={{ width: "100%", maxWidth: embedded ? "100%" : 900, mx: "auto" }}>
         {!embedded && <BackToEnglishLearner sx={{ mb: 2 }} />}
-        <Box component="form" onSubmit={submit} sx={{ mb: 4 }}>
-          <Box sx={{ display: "flex", gap: 1 }}>
+        <Box component="form" onSubmit={submit} sx={{ mb: embedded ? 2.5 : 4 }}>
+          <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
           <Autocomplete<Suggestion, false, false, true>
-            freeSolo fullWidth options={suggestions} filterOptions={options => options}
+            freeSolo fullWidth size={embedded ? "small" : "medium"} options={suggestions} filterOptions={options => options}
             getOptionLabel={option => typeof option === "string" ? cleanDisplayWord(option) : cleanDisplayWord(option.word)}
             inputValue={input} onInputChange={(_event, value) => { setInput(value); if (!value.trim()) setSuggestions([]); }}
-            onChange={(_event, value) => { if (value) void lookup(typeof value === "string" ? cleanDisplayWord(value) : value.lookupKey); }}
+            onChange={(_event, value) => { if (value && typeof value !== "string") void lookup(value.lookupKey); }}
             renderOption={(props, option) => <li {...props} key={`${option.lookupKey}-${option.target || "entry"}`}>
               <Box sx={{ minWidth: 0 }}><Typography>{cleanDisplayWord(option.word)}</Typography>{option.meaning && <Typography variant="caption" color="text.secondary">{option.meaning}</Typography>}{option.isAlias && option.target && <Typography variant="caption" color="text.secondary">→ {cleanDisplayWord(option.target)}</Typography>}</Box>
             </li>}
             renderInput={params => <TextField
               {...params}
-              autoFocus
+              autoFocus={!embedded}
               placeholder={copy.placeholder}
               slotProps={{
                 ...params.slotProps,
                 input: {
                   ...params.slotProps.input,
-                  startAdornment: <InputAdornment position="start"><SearchRoundedIcon color="action" /></InputAdornment>,
+                  startAdornment: <InputAdornment position="start"><SearchRoundedIcon color="action" fontSize={embedded ? "small" : "medium"} /></InputAdornment>,
                 },
                 htmlInput: { ...params.slotProps.htmlInput, maxLength: 120, "aria-label": copy.placeholder },
               }}
             />}
           />
-          <Tooltip title={listening ? copy.stopDictation : copy.dictate}><IconButton type="button" color={listening ? "error" : "default"} aria-label={listening ? copy.stopDictation : copy.dictate} aria-pressed={listening} onClick={toggleDictation} sx={{ width: 52, height: 52, border: 1, borderColor: listening ? "error.main" : "divider", borderRadius: 1 }}>{listening ? <StopCircleRoundedIcon /> : <MicRoundedIcon />}</IconButton></Tooltip>
-          <Button type="submit" variant="contained" size="large" disabled={loading || !input.trim()} sx={{ minWidth: { xs: 52, sm: 112 }, px: { xs: 1.5, sm: 3 } }}>
-            {loading ? <CircularProgress size={22} color="inherit" /> : <><SearchRoundedIcon sx={{ display: { sm: "none" } }} /><Box component="span" sx={{ display: { xs: "none", sm: "inline" } }}>{copy.search}</Box></>}
+          <Tooltip title={listening ? copy.stopDictation : copy.dictate}><IconButton type="button" color={listening ? "error" : "default"} aria-label={listening ? copy.stopDictation : copy.dictate} aria-pressed={listening} onClick={toggleDictation} sx={{ width: embedded ? 40 : 52, height: embedded ? 40 : 52, border: 1, borderColor: listening ? "error.main" : "divider", borderRadius: 1.5 }}>{listening ? <StopCircleRoundedIcon fontSize={embedded ? "small" : "medium"} /> : <MicRoundedIcon fontSize={embedded ? "small" : "medium"} />}</IconButton></Tooltip>
+          <Button type="submit" variant="contained" size={embedded ? "medium" : "large"} disabled={loading || !input.trim()} sx={{ minWidth: { xs: embedded ? 44 : 52, sm: embedded ? 96 : 112 }, height: embedded ? 40 : undefined, px: { xs: 1.5, sm: 2.5 }, borderRadius: 1.5 }}>
+            {loading ? <CircularProgress size={20} color="inherit" /> : <><SearchRoundedIcon sx={{ display: { sm: "none" } }} /><Box component="span" sx={{ display: { xs: "none", sm: "inline" } }}>{copy.search}</Box></>}
           </Button>
           </Box>
         </Box>
@@ -210,36 +260,54 @@ export function DictionaryLookup({ initialWord = "", embedded = false }: { initi
           <Typography color="text.secondary">{copy.startHint}</Typography>
         </CardContent></Card>}
 
-        {result && <Stack spacing={3}>
-          <Card variant="outlined" sx={{ borderRadius: 3 }}><CardContent sx={{ p: { xs: 2.5, sm: 4 } }}>
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ justifyContent: "space-between" }}>
-              <Box>
-                <Typography variant="h3" component="h1" sx={{ fontWeight: 700, overflowWrap: "anywhere" }}>{cleanDisplayWord(result.entry.display_word || result.entry.word)}</Typography>
-                {result.isAlias && <Typography variant="body2" color="text.secondary">{copy.alias}: {result.query}</Typography>}
+        {result && <Stack spacing={2.5}>
+          <Card variant="outlined" sx={{ borderRadius: 3, overflow: "hidden" }}><CardContent sx={{ p: { xs: 2.5, sm: 3.5 } }}>
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ justifyContent: "space-between", alignItems: { sm: "flex-start" } }}>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography variant="h3" component="h1" sx={{ fontWeight: 800, letterSpacing: "-0.02em", lineHeight: 1.15, overflowWrap: "anywhere" }}>{cleanDisplayWord(result.entry.display_word || result.entry.word)}</Typography>
+                {result.isAlias && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{copy.alias}: {result.query}</Typography>}
               </Box>
-              <Stack direction="row" spacing={2} useFlexGap sx={{ flexWrap: "wrap" }}>
-                {result.entry.pronunciation?.br && <Box><Typography variant="caption" color="text.secondary">{copy.british}</Typography><Typography>{result.entry.pronunciation.br}</Typography></Box>}
-                {result.entry.pronunciation?.us && <Box><Typography variant="caption" color="text.secondary">{copy.american}</Typography><Typography>{result.entry.pronunciation.us}</Typography></Box>}
-              </Stack>
+              {(result.entry.pronunciation?.br || result.entry.pronunciation?.us) && <Stack direction="row" spacing={1.25} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
+                {result.entry.pronunciation?.br && <Stack direction="row" spacing={1} sx={{ alignItems: "center", px: 1.25, py: 0.65, borderRadius: 2, border: 1, borderColor: "divider", bgcolor: "action.hover" }}>
+                  <Box component="span" sx={{ minWidth: 28, px: 0.7, py: 0.2, borderRadius: 1, bgcolor: "primary.main", color: "primary.contrastText", fontSize: 11, lineHeight: 1.4, fontWeight: 800, letterSpacing: "0.06em", textAlign: "center", textTransform: "uppercase" }}>UK</Box>
+                  <Typography component="span" sx={{ fontFamily: 'var(--font-inter), "MiSans", "Noto Sans", sans-serif', fontSize: "0.98rem", fontWeight: 500, letterSpacing: "0.02em" }}>{result.entry.pronunciation.br}</Typography>
+                </Stack>}
+                {result.entry.pronunciation?.us && <Stack direction="row" spacing={1} sx={{ alignItems: "center", px: 1.25, py: 0.65, borderRadius: 2, border: 1, borderColor: "divider", bgcolor: "action.hover" }}>
+                  <Box component="span" sx={{ minWidth: 28, px: 0.7, py: 0.2, borderRadius: 1, bgcolor: "secondary.main", color: "secondary.contrastText", fontSize: 11, lineHeight: 1.4, fontWeight: 800, letterSpacing: "0.06em", textAlign: "center", textTransform: "uppercase" }}>US</Box>
+                  <Typography component="span" sx={{ fontFamily: 'var(--font-inter), "MiSans", "Noto Sans", sans-serif', fontSize: "0.98rem", fontWeight: 500, letterSpacing: "0.02em" }}>{result.entry.pronunciation.us}</Typography>
+                </Stack>}
+              </Stack>}
             </Stack>
-            {Object.entries(result.entry.labels || {}).length > 0 && <Stack direction="row" spacing={0.75} useFlexGap sx={{ mt: 2, flexWrap: "wrap" }}>
-              {Object.entries(result.entry.labels || {}).filter(([, value]) => Boolean(value)).map(([key, value]) => <Chip key={key} size="small" label={value === true ? key.toUpperCase() : `${key.toUpperCase()} ${String(value)}`} />)}
+            {Object.entries(result.entry.labels || {}).filter(([, value]) => Boolean(value)).length > 0 && <Stack direction="row" spacing={0.75} useFlexGap sx={{ mt: 2, flexWrap: "wrap" }}>
+              {Object.entries(result.entry.labels || {}).filter(([, value]) => Boolean(value)).map(([key, value]) => <Chip key={key} size="small" variant="outlined" color={labelChipColor(key)} label={value === true ? key.toUpperCase() : `${key.toUpperCase()} ${String(value)}`} sx={{ height: 24, fontSize: "0.72rem", fontWeight: 750, letterSpacing: "0.04em", borderRadius: 1.5 }} />)}
             </Stack>}
-            {(result.entry.forms || []).length > 0 && <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}><strong>{copy.wordForms}:</strong> {result.entry.forms?.join(" · ")}</Typography>}
+            {(result.entry.forms || []).length > 0 && <Stack direction="row" spacing={0.75} useFlexGap sx={{ mt: 2, flexWrap: "wrap", alignItems: "center" }}>
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>{copy.wordForms}:</Typography>
+              {(result.entry.forms || []).map((form, index) => <Chip key={`${form}-${index}`} size="small" label={form} sx={{ height: 24, fontSize: "0.78rem", borderRadius: 1.5 }} />)}
+            </Stack>}
           </CardContent></Card>
 
-          {groupedSenses.map(([pos, senses]) => <Card key={pos} variant="outlined" sx={{ borderRadius: 3 }}><CardContent sx={{ p: { xs: 2.5, sm: 4 } }}>
-            <Typography variant="h6" color="primary" sx={{ fontStyle: "italic", fontWeight: 700 }}>{POS[pos]?.[locale] || pos}</Typography>
-            <Divider sx={{ my: 1 }} />
-            {senses.map(sense => <SenseView key={sense.key} sense={sense} labels={copy} />)}
+          {groupedSenses.map(([pos, senses]) => <Card key={pos} variant="outlined" sx={{ borderRadius: 3 }}><CardContent sx={{ p: { xs: 2.5, sm: 3.5 } }}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1.25 }}>
+              <Chip size="small" color={POS_COLORS[pos] || "default"} label={POS[pos]?.[locale] || pos} sx={{ height: 26, px: 0.5, fontWeight: 800, fontStyle: "italic", fontSize: "0.85rem", borderRadius: 1.5 }} />
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>{senses.length}</Typography>
+            </Stack>
+            <Divider />
+            <Stack divider={<Divider flexItem sx={{ opacity: 0.5 }} />}>
+              {senses.map(sense => <SenseView key={sense.key} sense={sense} labels={copy} onSelectRef={word => void lookup(word)} />)}
+            </Stack>
           </CardContent></Card>)}
 
-          {(result.entry.phrases || []).length > 0 && <Card variant="outlined" sx={{ borderRadius: 3 }}><CardContent sx={{ p: { xs: 2.5, sm: 4 } }}>
-            <Typography variant="h6" sx={{ fontWeight: 700 }}>{copy.phrases}</Typography><Divider sx={{ my: 1 }} />
+          {(result.entry.phrases || []).length > 0 && <Card variant="outlined" sx={{ borderRadius: 3 }}><CardContent sx={{ p: { xs: 2.5, sm: 3.5 } }}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1.25 }}>
+              <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>{copy.phrases}</Typography>
+              <Chip size="small" label={(result.entry.phrases || []).length} sx={{ height: 22, fontSize: "0.75rem", fontWeight: 700 }} />
+            </Stack>
+            <Divider />
             <Stack divider={<Divider flexItem />}>
               {(result.entry.phrases || []).map(phrase => <Box key={phrase.key} sx={{ py: 2 }}>
-                <Typography sx={{ fontWeight: 700, color: "primary.main" }}>{cleanDisplayWord(phrase.display_phrase || phrase.phrase)}</Typography>
-                {(phrase.senses || []).map(sense => <SenseView key={sense.key} sense={sense} labels={copy} />)}
+                <Typography sx={{ fontWeight: 750, color: "primary.main", fontSize: "1.02rem", mb: 0.25 }}>{cleanDisplayWord(phrase.display_phrase || phrase.phrase)}</Typography>
+                {(phrase.senses || []).map(sense => <SenseView key={sense.key} sense={sense} labels={copy} onSelectRef={word => void lookup(word)} />)}
               </Box>)}
             </Stack>
           </CardContent></Card>}

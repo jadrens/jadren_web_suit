@@ -85,6 +85,7 @@ export default function SchulteGridClient() {
   const [wrongCellId, setWrongCellId] = useState<string | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [isNewRecord, setIsNewRecord] = useState(false);
+  const [boardReady, setBoardReady] = useState(false);
 
   const startTimeRef = useRef(0);
   const rafRef = useRef<number | null>(null);
@@ -136,6 +137,7 @@ export default function SchulteGridClient() {
       } catch { /* ignore */ }
       hydratedRef.current = true;
       setGrid(generateSchulteGrid(nextSettings.size, nextSettings.mode));
+      setBoardReady(true);
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
@@ -317,19 +319,25 @@ export default function SchulteGridClient() {
           <Card variant="outlined" sx={{ borderRadius: 3 }}>
             <CardContent sx={{ p: { xs: 2, sm: 3 } }}>
               <Stack spacing={2.25} sx={{ alignItems: "center" }}>
-                {phase === "ready" && (
-                  <Typography variant="body2" color="primary" sx={{ fontWeight: 700 }}>
-                    {copy.stage.tapToStart(grid.orderedLabels[0] || "1")}
-                  </Typography>
-                )}
-
-                {phase === "done" && (
-                  <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", justifyContent: "center" }}>
-                    <Chip color="success" label={`${copy.stage.completed} · ${formatStopwatch(elapsedMs)}`} sx={{ fontWeight: 750 }} />
-                    {isNewRecord && <Chip color="warning" variant="outlined" label={copy.stage.newRecord} sx={{ fontWeight: 700 }} />}
-                    <Chip size="small" variant="outlined" label={copy.stage.mistakesCount(mistakes)} />
-                  </Stack>
-                )}
+                {/* Fixed-height status row: keeps the grid from shifting when the phase changes. */}
+                <Box sx={{ minHeight: 32, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  {phase === "done" ? (
+                    <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", justifyContent: "center" }}>
+                      <Chip color="success" label={`${copy.stage.completed} · ${formatStopwatch(elapsedMs)}`} sx={{ fontWeight: 750 }} />
+                      {isNewRecord && <Chip color="warning" variant="outlined" label={copy.stage.newRecord} sx={{ fontWeight: 700 }} />}
+                      <Chip size="small" variant="outlined" label={copy.stage.mistakesCount(mistakes)} />
+                    </Stack>
+                  ) : (
+                    <Typography
+                      variant="body2"
+                      color="primary"
+                      aria-hidden={phase !== "ready"}
+                      sx={{ fontWeight: 700, visibility: phase === "ready" ? "visible" : "hidden" }}
+                    >
+                      {copy.stage.tapToStart(grid.orderedLabels[0] || "1")}
+                    </Typography>
+                  )}
+                </Box>
 
                 <Box
                   sx={{
@@ -349,6 +357,7 @@ export default function SchulteGridClient() {
                         key={cell.id}
                         variant="outlined"
                         color={isWrong ? "error" : "inherit"}
+                        disabled={!boardReady}
                         onClick={() => handleCellTap(cell)}
                         sx={{
                           minWidth: 0,
@@ -379,7 +388,7 @@ export default function SchulteGridClient() {
                           transition: "background-color 110ms ease, opacity 120ms ease, border-color 110ms ease",
                         }}
                       >
-                        {cell.label}
+                        <Box component="span" sx={{ visibility: boardReady ? "visible" : "hidden" }}>{cell.label}</Box>
                       </Button>
                     );
                   })}

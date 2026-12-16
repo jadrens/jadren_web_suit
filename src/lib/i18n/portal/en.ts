@@ -13,7 +13,7 @@ export const en = {
     description: "Jadren's blog, tools, and projects",
   },
   blogPortal: {
-    title: "Little Dragon’s Nook",
+    title: "Calicoie",
     description:
       "A personal blog built with Next.js, featuring Markdown & LaTeX support, code syntax highlighting, and bilingual content.",
     features: [
@@ -45,8 +45,9 @@ export const en = {
     },
   },
   stylizedName: {
-    part1: "Little Dragon’s ",
-    part2: "Nook",
+    part1: "This is ",
+    part2: "Calicoie!",
+    subtitle: "A high school student's personal website",
   },
   toolPortal: {
     title: "Online Tools",
@@ -62,7 +63,7 @@ export const en = {
   },
   footer: {
     copyright: "jadren",
-    email: "jaden@jadren.me",
+    email: "jaden@jadren.moe",
     github: "GitHub",
     beian: "豫ICP备2023022865号",
   },

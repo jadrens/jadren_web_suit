@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Box,
   Typography,
@@ -21,7 +21,7 @@ import {
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import SearchIcon from "@mui/icons-material/Search";
 import Footer from "@components/ui/layout/Footer";
-import { Snackbar } from "@components/ui/feedback/toast";
+import { toast } from "@components/ui/feedback/toast";
 import { toolsApi } from "@lib/client-api";
 import { useI18n } from "@lib/i18n/app";
 import { useDocumentTitle } from "@hooks/app/useDocumentTitle";
@@ -186,10 +186,19 @@ export default function DnsClient() {
   const [sections, setSections] = useState<QuerySection[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState({ open: false, message: "" });
   const [geoData, setGeoData] = useState<IpGeolocation | null>(null);
   const [geoLoading, setGeoLoading] = useState(false);
   const [queriedIsIp, setQueriedIsIp] = useState(false);
+  const requestRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const requests = requestRef;
+    return () => {
+      requests.current += 1;
+      abortRef.current?.abort();
+    };
+  }, []);
 
   async function fetchDnsRecords(
     type: SupportedRecordType,
@@ -202,6 +211,12 @@ export default function DnsClient() {
   const handleLookup = async () => {
     const trimmed = domain.trim();
     if (!trimmed) return;
+
+    const request = ++requestRef.current;
+    const current = () => request === requestRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     setLoading(true);
     setError(null);
@@ -229,6 +244,7 @@ export default function DnsClient() {
           fetchDnsRecords(type as SupportedRecordType, host)
         )
       );
+      if (!current()) return;
 
       const filledSections = initialSections.map((section, index) => {
         const result = settled[index];
@@ -256,13 +272,18 @@ export default function DnsClient() {
         const aaaaSection = finalSections.find((sec) => sec.type === "AAAA");
 
         const cnameTargets = Array.from(
-          new Set(cnameSection?.records.map((record) => record.data) || [])
+          new Set(
+            (cnameSection?.records ?? [])
+              .filter((record) => record.type === "CNAME")
+              .map((record) => record.data)
+          )
         ).filter(Boolean);
 
-        if (
-          cnameTargets.length > 0 &&
-          !(aSection?.records.length || aaaaSection?.records.length)
-        ) {
+        const hasDirectAddressRecords =
+          (aSection?.records.some((record) => record.type === "A") ?? false) ||
+          (aaaaSection?.records.some((record) => record.type === "AAAA") ?? false);
+
+        if (cnameTargets.length > 0 && !hasDirectAddressRecords) {
           const followup = await Promise.allSettled(
             cnameTargets.flatMap((target) =>
               ["A", "AAAA"].map((type) =>
@@ -272,6 +293,7 @@ export default function DnsClient() {
               )
             )
           );
+          if (!current()) return;
 
           followup.forEach((item) => {
             if (item.status !== "fulfilled") {
@@ -289,7 +311,12 @@ export default function DnsClient() {
         const discoveredIps = new Set(
           finalSections
             .filter((sec) => sec.type === "A" || sec.type === "AAAA")
-            .flatMap((sec) => sec.records.map((record) => record.data))
+            .flatMap((sec) =>
+              sec.records
+                .filter((record) => record.type === "A" || record.type === "AAAA")
+                .map((record) => record.data)
+                .filter((value) => isIpv4(value) || isIpv6(value))
+            )
         );
 
         if (discoveredIps.size > 0) {
@@ -300,33 +327,31 @@ export default function DnsClient() {
               )
             )
           );
+          if (!current()) return;
 
-          const ptrSection = finalSections.find((sec) => sec.type === "PTR");
+          const ptrRecords = ptrResults
+            .filter(
+              (
+                item
+              ): item is PromiseFulfilledResult<{
+                ip: string;
+                records: DnsRecord[];
+              }> => item.status === "fulfilled"
+            )
+            .flatMap((item) => item.value.records);
 
-          if (ptrSection) {
-            const ptrRecords = ptrResults
-              .filter(
-                (
-                  item
-                ): item is PromiseFulfilledResult<{
-                  ip: string;
-                  records: DnsRecord[];
-                }> => item.status === "fulfilled"
-              )
-              .flatMap((item) => item.value.records);
+          const rejected = ptrResults.filter(
+            (item) => item.status === "rejected"
+          ) as PromiseRejectedResult[];
 
-            ptrSection.records = ptrRecords;
-
-            const rejected = ptrResults.filter(
-              (item) => item.status === "rejected"
-            ) as PromiseRejectedResult[];
-
-            if (rejected.length > 0 && ptrRecords.length === 0) {
-              ptrSection.note = rejected[0].reason
+          const ptrNote =
+            rejected.length > 0 && ptrRecords.length === 0
+              ? rejected[0].reason
                 ? String(rejected[0].reason)
-                : t.tools.dns.noRecords;
-            }
-          }
+                : t.tools.dns.noRecords
+              : undefined;
+
+          finalSections.push(buildSection("PTR", ptrRecords, ptrNote));
         }
       }
 
@@ -353,16 +378,28 @@ export default function DnsClient() {
       // When input is an IP, fetch geolocation info (best-effort)
       if (isIp) {
         setGeoLoading(true);
+        const geoSignal = AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(10000),
+        ]);
         toolsApi
-          .ipGeo(host, { signal: AbortSignal.timeout(10000) })
-          .then((geo) => setGeoData(geo as unknown as IpGeolocation))
-          .catch(() => setGeoData(null))
-          .finally(() => setGeoLoading(false));
+          .ipGeo(host, { signal: geoSignal })
+          .then((geo) => {
+            if (current()) setGeoData(geo as unknown as IpGeolocation);
+          })
+          .catch(() => {
+            if (current()) setGeoData(null);
+          })
+          .finally(() => {
+            if (current()) setGeoLoading(false);
+          });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.tools.dns.lookupFailed);
+      if (current()) {
+        setError(err instanceof Error ? err.message : t.tools.dns.lookupFailed);
+      }
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   };
 
@@ -376,9 +413,9 @@ export default function DnsClient() {
   const handleCopy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setToast({ open: true, message: t.tools.dns.copied });
+      toast.success(t.tools.dns.copied);
     } catch {
-      setToast({ open: true, message: t.tools.dns.copyFailed });
+      toast.error(t.tools.dns.copyFailed);
     }
   };
 
@@ -806,17 +843,6 @@ export default function DnsClient() {
         </Box>
       </Box>
       <Footer />
-
-      <Snackbar
-        open={toast.open}
-        autoHideDuration={2000}
-        onClose={() => setToast({ ...toast, open: false })}
-        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-      >
-        <Alert severity="success" variant="filled" sx={{ borderRadius: 2 }}>
-          {toast.message}
-        </Alert>
-      </Snackbar>
     </div>
   );
 }

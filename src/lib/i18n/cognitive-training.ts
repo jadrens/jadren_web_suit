@@ -318,6 +318,8 @@ const en = {
       length: "Sequence length",
       adaptive: "Adaptive length",
       adaptiveHelp: "+1 block after 2 correct in a row; -1 after 2 misses.",
+      soundOn: "Sound on (click to mute)",
+      soundOff: "Sound off (click to unmute)",
     },
     rules: {
       forward: {
@@ -339,6 +341,7 @@ const en = {
       progressLabel: (current: number, total: number) => `${current} / ${total}`,
       tapProgress: (tapped: number, total: number) => `Selected ${tapped} / ${total}`,
       undo: "Undo",
+      deselectHint: "Tap a selected square again to deselect it",
       clear: "Clear",
       correct: "Spot on!",
       incorrect: "Missed sequence",
@@ -663,6 +666,8 @@ const zh: typeof en = {
       length: "方块数量",
       adaptive: "自适应难度",
       adaptiveHelp: "连续答对 2 轮自动 +1 个；连续答错 2 轮自动 -1 个。",
+      soundOn: "音效已开启（点击静音）",
+      soundOff: "音效已关闭（点击开启）",
     },
     rules: {
       forward: {
@@ -684,6 +689,7 @@ const zh: typeof en = {
       progressLabel: (current: number, total: number) => `${current} / ${total}`,
       tapProgress: (tapped: number, total: number) => `已选 ${tapped} / ${total}`,
       undo: "撤销",
+      deselectHint: "再次点击已选方块可取消选择",
       clear: "清空",
       correct: "完全正确！",
       incorrect: "顺序有误",

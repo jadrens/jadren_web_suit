@@ -29,6 +29,7 @@ const server = createServer((request, response) => {
   });
 });
 const closeWebSockets = attachRpcWebSocket(server, {
+  rejectUnknownUpgrades: !dev,
   upstreamOrigin: () => {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("HTTP listener unavailable");

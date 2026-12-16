@@ -48,18 +48,21 @@ function VocabularyItemDialogContent({ open, locale, collections, initialCollect
   const wasOpenRef = useRef(false);
   const pending = useRef<symbol | null>(null);
   const lookupRequestRef = useRef(0);
+  const lookupAbortRef = useRef<AbortController | null>(null);
   const lookedUpWordRef = useRef("");
   const [collectionId, setCollectionId] = useState(""); const [word, setWord] = useState(""); const [meanings, setMeanings] = useState<DrillMeaning[]>([emptyMeaning()]);
   const [collectionDialogOpen, setCollectionDialogOpen] = useState(false);
   const [phonetics, setPhonetics] = useState<VocabularyPhonetic[]>([]); const [pluralForms, setPluralForms] = useState(""); const [pastTense, setPastTense] = useState(""); const [pastParticiple, setPastParticiple] = useState(""); const [example, setExample] = useState(""); const [definition, setDefinition] = useState("");
   const [lookingUp, setLookingUp] = useState(false); const [saving, setSaving] = useState(false);
 
+  useEffect(() => () => { lookupAbortRef.current?.abort(); lookupAbortRef.current = null; }, []);
   useEffect(() => {
-    if (!open) { wasOpenRef.current = false; lookupRequestRef.current++; lookedUpWordRef.current = ""; return; }
+    if (!open) { wasOpenRef.current = false; lookupRequestRef.current++; lookupAbortRef.current?.abort(); lookupAbortRef.current = null; lookedUpWordRef.current = ""; return; }
     if (wasOpenRef.current) return;
     const timer = window.setTimeout(() => {
       wasOpenRef.current = true;
-      setCollectionId(initialCollectionId || collections[0]?.collectionId || ""); setWord(""); setMeanings([emptyMeaning()]); setPhonetics([]); setPluralForms(""); setPastTense(""); setPastParticiple(""); setExample(""); setDefinition(""); setLookingUp(false); setSaving(false); setCollectionDialogOpen(false); pending.current = null;
+      const validInitial = initialCollectionId && collections.some(item => item.collectionId === initialCollectionId) ? initialCollectionId : "";
+      setCollectionId(validInitial || collections[0]?.collectionId || ""); setWord(""); setMeanings([emptyMeaning()]); setPhonetics([]); setPluralForms(""); setPastTense(""); setPastParticiple(""); setExample(""); setDefinition(""); setLookingUp(false); setSaving(false); setCollectionDialogOpen(false); pending.current = null;
     }, 0);
     return () => window.clearTimeout(timer);
   }, [collections, initialCollectionId, open]);
@@ -68,6 +71,8 @@ function VocabularyItemDialogContent({ open, locale, collections, initialCollect
   function updatePhonetic(index: number, patch: Partial<VocabularyPhonetic>) { setPhonetics(current => current.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item)); }
   function changeWord(nextWord: string) {
     lookupRequestRef.current++;
+    lookupAbortRef.current?.abort();
+    lookupAbortRef.current = null;
     setLookingUp(false);
     if (lookedUpWordRef.current && lookedUpWordRef.current !== nextWord.trim()) {
       lookedUpWordRef.current = "";
@@ -81,6 +86,9 @@ function VocabularyItemDialogContent({ open, locale, collections, initialCollect
     if (!normalizedWord) return;
     const isCurrent = startOperation();
     const requestId = ++lookupRequestRef.current;
+    lookupAbortRef.current?.abort();
+    const controller = new AbortController();
+    lookupAbortRef.current = controller;
     let needsMeaning = true;
     setLookingUp(true);
     try {
@@ -148,12 +156,13 @@ function VocabularyItemDialogContent({ open, locale, collections, initialCollect
       for await (const event of client.stream({
         messages: [{ role: "user", content: JSON.stringify({ word: normalizedWord, dictionaryMeanings, definition: firstDefinition, example: firstExample, missingFields: required }) }],
         systemPrompt: "Complete only the requested missing fields for this English vocabulary entry. Use common, accurate forms. Give separate past tense and past participle forms. Keep meanings to the headword itself, not phrases or idioms. Do not change dictionary supplied content. Call complete_vocabulary with every requested field.",
-        maxTokens: 800, temperature: .1, isComplete: () => generated !== null, incompletePrompt: "Call complete_vocabulary with every requested field now.", maxIncompleteRetries: 1,
+        maxTokens: 800, temperature: .1, signal: controller.signal, isComplete: () => generated !== null, incompletePrompt: "Call complete_vocabulary with every requested field now.", maxIncompleteRetries: 1,
         tools: [{ name: "complete_vocabulary", description: "Provide only the missing vocabulary details", parameters: { type: "object", properties, required, additionalProperties: false }, execute: args => { generated = args as GeneratedDetails; return { accepted: true }; } }],
       })) {
+        if (controller.signal.aborted) break;
         if (event.type === "done" || (event.type === "tool_execution_result" && generated)) break;
       }
-      if (!isCurrent() || requestId !== lookupRequestRef.current) return;
+      if (!isCurrent() || requestId !== lookupRequestRef.current || controller.signal.aborted) return;
       if (!generated) throw new Error("Incomplete vocabulary details");
       const details = generated as GeneratedDetails;
       if (missing.meanings) {
@@ -172,8 +181,11 @@ function VocabularyItemDialogContent({ open, locale, collections, initialCollect
       if (missing.example && typeof details.example === "string") setExample(current => current || details.example!.trim());
       if (missing.definition && typeof details.definition === "string") setDefinition(current => current || details.definition!.trim());
     } catch {
-      if (needsMeaning && isCurrent() && requestId === lookupRequestRef.current) toast.error(zh ? "未能补全中文释义，请至少手动填写一条。" : "Unable to fill in a Chinese meaning. Enter at least one manually.");
-    } finally { if (isCurrent() && requestId === lookupRequestRef.current) setLookingUp(false); }
+      if (needsMeaning && isCurrent() && requestId === lookupRequestRef.current && !controller.signal.aborted) toast.error(zh ? "未能补全中文释义，请至少手动填写一条。" : "Unable to fill in a Chinese meaning. Enter at least one manually.");
+    } finally {
+      if (lookupAbortRef.current === controller) lookupAbortRef.current = null;
+      if (isCurrent() && requestId === lookupRequestRef.current) setLookingUp(false);
+    }
   }
 
   async function save() {
@@ -181,9 +193,10 @@ function VocabularyItemDialogContent({ open, locale, collections, initialCollect
     if (pending.current) return;
     const token = Symbol(); pending.current = token;
     const isCurrent = startOperation();
+    const validPhonetics = phonetics.map(item => ({ ...item, text: item.text.trim() })).filter(item => item.text);
     setSaving(true);
     try {
-      const response = await vocabularyDrillApi.addItem({ collectionId, dataset: "custom", word: word.trim(), phonetic: phonetics[0]?.text || "", phonetics, meanings: validMeanings, pluralForms: pluralForms.trim(), pastForms: [pastTense.trim(), pastParticiple.trim()].filter(Boolean).join("/"), example: example.trim(), definition: definition.trim() });
+      const response = await vocabularyDrillApi.addItem({ collectionId, dataset: "custom", word: word.trim(), phonetic: validPhonetics[0]?.text || "", phonetics: validPhonetics, meanings: validMeanings, pluralForms: pluralForms.trim(), pastForms: [pastTense.trim(), pastParticiple.trim()].filter(Boolean).join("/"), example: example.trim(), definition: definition.trim() });
       if (!isCurrent()) return;
       if (!response.item) throw new Error("Missing saved item"); onSaved(collectionId, response.item); onClose();
     } catch { if (isCurrent()) toast.error(zh ? "保存词条失败，可能已经存在。" : "Unable to save the word; it may already exist."); } finally { if (pending.current === token) pending.current = null; if (isCurrent()) setSaving(false); }

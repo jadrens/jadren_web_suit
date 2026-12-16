@@ -14,10 +14,13 @@ const globalForPostgres = globalThis as typeof globalThis & {
 
 function createSql() {
   const connectionString = process.env.DATABASE_URL;
+  const sslMode = process.env.POSTGRES_SSL?.trim().toLowerCase();
+  const disableVerify =
+    sslMode === "no-verify" || process.env.POSTGRES_SSL_REJECT_UNAUTHORIZED === "false";
   const tls =
-    process.env.POSTGRES_SSL !== "false"
-      ? { rejectUnauthorized: false }
-      : false;
+    sslMode === "false"
+      ? false
+      : { rejectUnauthorized: !disableVerify };
 
   return new SQL({
     ...(connectionString

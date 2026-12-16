@@ -26,13 +26,21 @@ export function useUnsavedChanges(isDirty: boolean, message: string) {
       const link = target.closest<HTMLAnchorElement>("a[href]");
       if (!link || link.target === "_blank" || link.hasAttribute("download")) return;
 
-      const destination = new URL(link.href, window.location.href);
+      let destination: URL;
+      try {
+        destination = new URL(link.href, window.location.href);
+      } catch {
+        return;
+      }
+      if (destination.protocol !== "http:" && destination.protocol !== "https:") {
+        return;
+      }
+
       const current = new URL(window.location.href);
       if (
         destination.origin === current.origin &&
         destination.pathname === current.pathname &&
-        destination.search === current.search &&
-        destination.hash !== current.hash
+        destination.search === current.search
       ) {
         return;
       }
@@ -40,6 +48,7 @@ export function useUnsavedChanges(isDirty: boolean, message: string) {
       if (!window.confirm(message)) {
         event.preventDefault();
         event.stopPropagation();
+        event.stopImmediatePropagation();
         return;
       }
       allowNavigationRef.current = true;

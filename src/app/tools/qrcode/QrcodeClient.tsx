@@ -17,7 +17,7 @@ import DownloadIcon from "@mui/icons-material/Download";
 import QrCode2Icon from "@mui/icons-material/QrCode2";
 import { alpha } from "@mui/material";
 import Footer from "@components/ui/layout/Footer";
-import { Snackbar } from "@components/ui/feedback/toast";
+import { toast } from "@components/ui/feedback/toast";
 import { useI18n } from "@lib/i18n/app";
 import { useDocumentTitle } from "@hooks/app/useDocumentTitle";
 import QRCode from "qrcode";
@@ -29,15 +29,13 @@ export default function QrcodeClient() {
   useDocumentTitle(t.tools.qrcode.title);
 
   const [text, setText] = useState(SITE_CONFIG.baseUrl as string);
-  const [toast, setToast] = useState({ open: false, message: "" });
   const [generated, setGenerated] = useState({ key: "", url: "", failed: false });
 
   const value = text.trim();
-  const isDark = theme.palette.mode === "dark";
-  const dark = isDark ? theme.palette.primary.main : "#111111";
-  const light = isDark ? theme.palette.background.paper : "#ffffff";
-  // The code is regenerated whenever the text or the colours change.
-  const key = value ? JSON.stringify([value, dark, light]) : "";
+  // Always use high-contrast dark modules on a light background so previews and downloaded PNGs scan reliably on all readers.
+  const dark = "#111111";
+  const light = "#ffffff";
+  const key = value;
   const current = generated.key === key;
   const imageUrl = value && current ? generated.url : "";
   // While the next code renders, keep showing the previous one (dimmed) instead of the empty hint.
@@ -58,7 +56,7 @@ export default function QrcodeClient() {
     return () => {
       cancelled = true;
     };
-  }, [key, value, dark, light]);
+  }, [key, value]);
 
   const handleDownload = () => {
     if (!imageUrl) return;
@@ -72,9 +70,9 @@ export default function QrcodeClient() {
     if (!text.trim()) return;
     try {
       await navigator.clipboard.writeText(text.trim());
-      setToast({ open: true, message: t.tools.qrcode.copied });
+      toast.success(t.tools.qrcode.copied);
     } catch {
-      setToast({ open: true, message: t.tools.qrcode.copyFailed });
+      toast.error(t.tools.qrcode.copyFailed);
     }
   };
 
@@ -183,11 +181,22 @@ export default function QrcodeClient() {
                   {previewUrl && !failed ? (
                     <Box sx={{ display: "flex", flexDirection: "column", gap: 2, alignItems: "center" }}>
                       <Box
-                        component="img"
-                        src={previewUrl}
-                        alt="QR code"
-                        sx={{ width: 280, height: 280, borderRadius: 3, opacity: imageUrl ? 1 : 0.5, transition: "opacity .15s" }}
-                      />
+                        sx={{
+                          p: 1.5,
+                          borderRadius: 3,
+                          bgcolor: "#ffffff",
+                          border: 1,
+                          borderColor: "divider",
+                          boxShadow: theme.palette.mode === "dark" ? 4 : 0,
+                        }}
+                      >
+                        <Box
+                          component="img"
+                          src={previewUrl}
+                          alt="QR code"
+                          sx={{ display: "block", width: 280, height: 280, borderRadius: 2, opacity: imageUrl ? 1 : 0.5, transition: "opacity .15s" }}
+                        />
+                      </Box>
                       <Button
                         variant="contained"
                         startIcon={<DownloadIcon />}
@@ -210,17 +219,6 @@ export default function QrcodeClient() {
         </Box>
       </Box>
       <Footer />
-
-      <Snackbar
-        open={toast.open}
-        autoHideDuration={2000}
-        onClose={() => setToast({ ...toast, open: false })}
-        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-      >
-        <Alert severity="success" variant="filled" sx={{ borderRadius: 2 }}>
-          {toast.message}
-        </Alert>
-      </Snackbar>
     </div>
   );
 }

@@ -208,6 +208,15 @@ export const quickLinkService: ServiceImpl<typeof QuickLinkService> = {
 
 // --- Reminders -------------------------------------------------------------
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function requireReminderId(reminderId: string) {
+  if (!UUID_PATTERN.test(reminderId)) {
+    throw apiFailure("Invalid reminder ID", 400, "invalid_reminder_id");
+  }
+  return reminderId;
+}
+
 const REMINDER_RETURNING = `RETURNING reminder_id, title, note, remind_at, next_remind_at,
                     repeat_interval_minutes, schedule_type, status, created_at, updated_at,
                     last_sent_at, completed_at, NULL::varchar AS last_delivery_status`;
@@ -272,6 +281,7 @@ export const reminderService: ServiceImpl<typeof ReminderService> = {
 
   async updateReminderContent(request, context) {
     const user = await verifiedReminderUser(headersOf(context));
+    const reminderId = requireReminderId(request.reminderId);
     const parsed = parseReminderContent({ title: request.title, note: request.note });
     if (!parsed.value) throw apiFailure(parsed.error, 400, parsed.code);
     const result = await db.query<ReminderRow>(
@@ -279,13 +289,14 @@ export const reminderService: ServiceImpl<typeof ReminderService> = {
           SET title = $3, note = $4, updated_at = NOW()
         WHERE reminder_id = $1 AND user_id = $2
         ${REMINDER_RETURNING}`,
-      [request.reminderId, user.sub, parsed.value.title, parsed.value.note]
+      [reminderId, user.sub, parsed.value.title, parsed.value.note]
     );
     return requireReminder(firstRow(result.rows));
   },
 
   async updateReminderSchedule(request, context) {
     const user = await verifiedReminderUser(headersOf(context));
+    const reminderId = requireReminderId(request.reminderId);
     const parsed = parseReminderSchedule({
       scheduleType: request.scheduleType,
       remindAt: request.remindAt ?? null,
@@ -301,13 +312,14 @@ export const reminderService: ServiceImpl<typeof ReminderService> = {
               completed_at = NULL, updated_at = NOW()
         WHERE reminder_id = $1 AND user_id = $2
         ${REMINDER_RETURNING}`,
-      [request.reminderId, user.sub, schedule.scheduleType, schedule.remindAt, schedule.repeatIntervalMinutes]
+      [reminderId, user.sub, schedule.scheduleType, schedule.remindAt, schedule.repeatIntervalMinutes]
     );
     return requireReminder(firstRow(result.rows));
   },
 
   async setReminderStatus(request, context) {
     const user = await verifiedReminderUser(headersOf(context));
+    const reminderId = requireReminderId(request.reminderId);
     const nextStatus = request.status as ReminderStatus;
     if (nextStatus !== "active" && nextStatus !== "paused") {
       throw apiFailure("Status must be active or paused", 400, "invalid_status");
@@ -323,13 +335,14 @@ export const reminderService: ServiceImpl<typeof ReminderService> = {
         WHERE reminder_id = $1 AND user_id = $2 AND status <> 'completed'
           AND schedule_type <> 'never'
         ${REMINDER_RETURNING}`,
-      [request.reminderId, user.sub, nextStatus]
+      [reminderId, user.sub, nextStatus]
     );
     return requireReminder(firstRow(result.rows), "Active reminder was not found");
   },
 
   async reactivateReminder(request, context) {
     const user = await verifiedReminderUser(headersOf(context));
+    const reminderId = requireReminderId(request.reminderId);
     const remindAt = new Date(request.remindAt);
     if (!Number.isFinite(remindAt.getTime())) {
       throw apiFailure("Reminder time is invalid", 400, "invalid_remind_at");
@@ -344,7 +357,7 @@ export const reminderService: ServiceImpl<typeof ReminderService> = {
         WHERE reminder_id = $1 AND user_id = $2
           AND status = 'completed' AND repeat_interval_minutes IS NULL
         ${REMINDER_RETURNING}`,
-      [request.reminderId, user.sub, remindAt]
+      [reminderId, user.sub, remindAt]
     );
     const reminder = firstRow(result.rows);
     if (!reminder) {
@@ -355,11 +368,12 @@ export const reminderService: ServiceImpl<typeof ReminderService> = {
 
   async deleteReminder(request, context) {
     const user = await verifiedReminderUser(headersOf(context));
+    const reminderId = requireReminderId(request.reminderId);
     const result = await db.query<{ reminder_id: string }>(
       `DELETE FROM reminder_event
         WHERE reminder_id = $1 AND user_id = $2
         RETURNING reminder_id`,
-      [request.reminderId, user.sub]
+      [reminderId, user.sub]
     );
     if (!firstRow(result.rows)) throw apiFailure("Reminder was not found", 404, "reminder_not_found");
     return {};

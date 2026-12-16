@@ -2,7 +2,6 @@
 
 import { PointerEvent, useEffect, useRef, useState } from "react";
 import {
-  Alert,
   Box,
   Button,
   Card,
@@ -18,7 +17,7 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import AddIcon from "@mui/icons-material/Add";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlined";
 import Footer from "@components/ui/layout/Footer";
-import { Snackbar } from "@components/ui/feedback/toast";
+import { toast } from "@components/ui/feedback/toast";
 import { useI18n } from "@lib/i18n/app";
 import { useDocumentTitle } from "@hooks/app/useDocumentTitle";
 
@@ -53,7 +52,7 @@ function rgbToHsv({ r, g, b }: Rgba): Hsv {
     else if (max === gn) h = 60 * ((bn - rn) / delta + 2);
     else h = 60 * ((rn - gn) / delta + 4);
   }
-  return { h: Math.round((h + 360) % 360), s: max ? delta / max : 0, v: max };
+  return { h: Math.round((h + 360) % 360) % 360, s: max ? delta / max : 0, v: max };
 }
 
 function rgbToHsl({ r, g, b }: Rgba) {
@@ -69,7 +68,7 @@ function rgbToHsl({ r, g, b }: Rgba) {
   }
   const l = (max + min) / 2;
   const s = delta ? delta / (1 - Math.abs(2 * l - 1)) : 0;
-  return { h: Math.round((h + 360) % 360), s: Math.round(s * 100), l: Math.round(l * 100) };
+  return { h: Math.round((h + 360) % 360) % 360, s: Math.round(s * 100), l: Math.round(l * 100) };
 }
 
 function rgbToCmyk({ r, g, b }: Rgba) {
@@ -123,6 +122,10 @@ function formatValues(rgba: Rgba, hsv: Hsv): FormatInputs {
   };
 }
 
+function parseNumberToken(token: string): number {
+  return token.trim() === "" ? Number.NaN : Number(token);
+}
+
 function parseFormat(format: FormatKey, value: string, currentAlpha: number): { rgba: Rgba; hsv?: Hsv } | null {
   if (format === "HEX" || format === "HEXA") {
     const parsed = parseHex(value);
@@ -139,32 +142,36 @@ function parseFormat(format: FormatKey, value: string, currentAlpha: number): { 
   if (parts.length !== expected) return null;
 
   if (format === "RGB" || format === "RGBA") {
-    const rgb = parts.slice(0, 3).map(Number);
-    const a = format === "RGBA" ? Number(parts[3]) : currentAlpha;
+    const rgb = parts.slice(0, 3).map(parseNumberToken);
+    const a = format === "RGBA" ? parseNumberToken(parts[3]) : currentAlpha;
     if (rgb.some((channel) => !Number.isFinite(channel) || channel < 0 || channel > 255) || !Number.isFinite(a) || a < 0 || a > 1) return null;
     return { rgba: { r: Math.round(rgb[0]), g: Math.round(rgb[1]), b: Math.round(rgb[2]), a } };
   }
 
   if (format === "HSL" || format === "HSLA") {
     if (!parts[1].endsWith("%") || !parts[2].endsWith("%")) return null;
-    const h = Number(parts[0]);
-    const s = Number(parts[1].slice(0, -1));
-    const l = Number(parts[2].slice(0, -1));
-    const a = format === "HSLA" ? Number(parts[3]) : currentAlpha;
+    const h = parseNumberToken(parts[0]);
+    const s = parseNumberToken(parts[1].slice(0, -1));
+    const l = parseNumberToken(parts[2].slice(0, -1));
+    const a = format === "HSLA" ? parseNumberToken(parts[3]) : currentAlpha;
     if (![h, s, l, a].every(Number.isFinite) || h < 0 || h > 360 || s < 0 || s > 100 || l < 0 || l > 100 || a < 0 || a > 1) return null;
     return { rgba: { ...hslToRgb(h === 360 ? 0 : h, s, l), a } };
   }
 
   if (format === "HSV") {
     if (!parts[1].endsWith("%") || !parts[2].endsWith("%")) return null;
-    const next = { h: Number(parts[0]), s: Number(parts[1].slice(0, -1)) / 100, v: Number(parts[2].slice(0, -1)) / 100 };
+    const next = {
+      h: parseNumberToken(parts[0]),
+      s: parseNumberToken(parts[1].slice(0, -1)) / 100,
+      v: parseNumberToken(parts[2].slice(0, -1)) / 100,
+    };
     if (![next.h, next.s, next.v].every(Number.isFinite) || next.h < 0 || next.h > 360 || next.s < 0 || next.s > 1 || next.v < 0 || next.v > 1) return null;
     if (next.h === 360) next.h = 0;
     return { rgba: { ...hsvToRgb(next), a: currentAlpha }, hsv: next };
   }
 
   if (!parts.every((part) => part.endsWith("%"))) return null;
-  const [c, m, y, k] = parts.map((part) => Number(part.slice(0, -1)));
+  const [c, m, y, k] = parts.map((part) => parseNumberToken(part.slice(0, -1)));
   if (![c, m, y, k].every(Number.isFinite) || [c, m, y, k].some((channel) => channel < 0 || channel > 100)) return null;
   return {
     rgba: {
@@ -205,7 +212,6 @@ export default function ColourPickerClient() {
   const [formatInputs, setFormatInputs] = useState<FormatInputs>(() => formatValues(initialRgba, initialHsv));
   const [formatErrors, setFormatErrors] = useState<Partial<Record<FormatKey, boolean>>>({});
   const [swatches, setSwatches] = useState<string[]>([]);
-  const [toast, setToast] = useState({ open: false, message: "" });
   const fieldRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -228,7 +234,7 @@ export default function ColourPickerClient() {
 
   const applyHsv = (next: Hsv, alphaValue = rgba.a) => {
     const rgb = hsvToRgb(next);
-    const nextRgba = { ...rgb, a: alphaValue };
+    const nextRgba = { ...rgb, a: clamp(alphaValue, 0, 1) };
     setHsv(next);
     setRgba(nextRgba);
     setHexInput(`#${byteHex(rgb.r)}${byteHex(rgb.g)}${byteHex(rgb.b)}`);
@@ -264,7 +270,10 @@ export default function ColourPickerClient() {
   };
 
   const normalizeFormat = (format: FormatKey) => {
-    if (!formatErrors[format]) setFormatInputs(formatValues(rgba, hsv));
+    if (!formatErrors[format]) {
+      const normalized = formatValues(rgba, hsv)[format];
+      setFormatInputs((current) => ({ ...current, [format]: normalized }));
+    }
   };
 
   const updateField = (event: PointerEvent<HTMLDivElement>) => {
@@ -281,17 +290,27 @@ export default function ColourPickerClient() {
   };
 
   const commitHex = () => {
+    const raw = hexInput.trim().replace(/^#/, "");
     const next = parseHex(hexInput);
-    if (next) applyRgb(next);
-    else setHexInput(solidHex);
+    if (next) {
+      const hasAlpha = raw.length === 4 || raw.length === 8;
+      const nextAlpha = hasAlpha ? next.a : rgba.a;
+      if (next.r === rgba.r && next.g === rgba.g && next.b === rgba.b) {
+        applyHsv(hsv, nextAlpha);
+      } else {
+        applyRgb({ ...next, a: nextAlpha });
+      }
+    } else {
+      setHexInput(solidHex);
+    }
   };
 
   const copy = async (value: string) => {
     try {
       await navigator.clipboard.writeText(value);
-      setToast({ open: true, message: t.tools.colourPicker.copied });
+      toast.success(t.tools.colourPicker.copied);
     } catch {
-      setToast({ open: true, message: t.tools.colourPicker.copyFailed });
+      toast.error(t.tools.colourPicker.copyFailed);
     }
   };
 
@@ -349,7 +368,7 @@ export default function ColourPickerClient() {
 
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>{t.tools.colourPicker.opacity}</Typography>
                 <Box sx={{ height: 10, my: 1.5, px: 0.25, borderRadius: 2, backgroundImage: checker, backgroundSize: "10px 10px", backgroundPosition: "0 0, 0 5px, 5px -5px, -5px 0" }}>
-                  <Slider value={rgba.a * 100} min={0} max={100} onChange={(_, value) => applyRgb({ ...rgba, a: (value as number) / 100 })} aria-label={t.tools.colourPicker.opacity} sx={{ display: "block", height: 10, p: 0, color: "transparent", "& .MuiSlider-rail": { opacity: 1, background: `linear-gradient(to right, transparent, ${solidHex})` }, "& .MuiSlider-track": { display: "none" }, "& .MuiSlider-thumb": { bgcolor: cssRgba, border: "3px solid white", boxShadow: "0 1px 5px #0008" } }} />
+                  <Slider value={rgba.a * 100} min={0} max={100} onChange={(_, value) => applyHsv(hsv, (value as number) / 100)} aria-label={t.tools.colourPicker.opacity} sx={{ display: "block", height: 10, p: 0, color: "transparent", "& .MuiSlider-rail": { opacity: 1, background: `linear-gradient(to right, transparent, ${solidHex})` }, "& .MuiSlider-track": { display: "none" }, "& .MuiSlider-thumb": { bgcolor: cssRgba, border: "3px solid white", boxShadow: "0 1px 5px #0008" } }} />
                 </Box>
 
                 <Typography variant="subtitle2" sx={{ mt: 2.5, mb: 1.5, fontWeight: 700 }}>{t.tools.colourPicker.channels}</Typography>
@@ -357,7 +376,7 @@ export default function ColourPickerClient() {
                   <Channel label="R" value={rgba.r} max={255} onChange={(r) => applyRgb({ ...rgba, r })} />
                   <Channel label="G" value={rgba.g} max={255} onChange={(g) => applyRgb({ ...rgba, g })} />
                   <Channel label="B" value={rgba.b} max={255} onChange={(b) => applyRgb({ ...rgba, b })} />
-                  <Channel label="A" value={Math.round(rgba.a * 100)} max={100} onChange={(a) => applyRgb({ ...rgba, a: a / 100 })} />
+                  <Channel label="A" value={Math.round(rgba.a * 100)} max={100} onChange={(a) => applyHsv(hsv, a / 100)} />
                   <TextField size="small" label="HEX" value={hexInput} onChange={(event) => setHexInput(event.target.value)} onBlur={commitHex} onKeyDown={(event) => { if (event.key === "Enter") commitHex(); }} sx={{ gridColumn: { xs: "span 5", sm: "auto" }, "& input": { fontFamily: "var(--font-jetbrains-mono), monospace", textAlign: "center", px: 1 } }} />
                 </Box>
               </CardContent>
@@ -425,9 +444,6 @@ export default function ColourPickerClient() {
         </Box>
       </Box>
       <Footer />
-      <Snackbar open={toast.open} autoHideDuration={1800} onClose={() => setToast((prev) => ({ ...prev, open: false }))} anchorOrigin={{ vertical: "bottom", horizontal: "center" }}>
-        <Alert severity="success" variant="filled" sx={{ borderRadius: 2 }}>{toast.message}</Alert>
-      </Snackbar>
     </div>
   );
 }

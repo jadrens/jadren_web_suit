@@ -5,6 +5,7 @@ import EmailIcon from "@mui/icons-material/Email";
 import GitHubIcon from "@mui/icons-material/GitHub";
 import LinkIcon from "@mui/icons-material/Link";
 import { useI18n } from "@lib/i18n/portal";
+import { CONTACT_CONFIG } from "@config/app/contact";
 import { GITHUB_REPO_URL } from "@lib/github";
 import SITE_CONFIG from "@config/app/config";
 import BouncingAvatar from "@components/ui/layout/BouncingAvatar";
@@ -57,9 +58,9 @@ export default function Footer() {
         >
           <Chip
             icon={<EmailIcon sx={{ fontSize: 14 }} />}
-            label={t.footer.email}
+            label={CONTACT_CONFIG.email.url}
             component="a"
-            href={`mailto:${t.footer.email}`}
+            href={`mailto:${CONTACT_CONFIG.email.url}`}
             clickable
             size="small"
             variant="outlined"
