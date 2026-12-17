@@ -19,15 +19,35 @@ DEFAULT_SOURCE = Path("/home/dragonren/cache/git/gaokao-vocab/src")
 DEFAULT_DICTIONARY = Path("database/oxford-10-en2cn.sqlite3")
 DEFAULT_OUTPUT = Path("database/NCEE.db")
 
-POS = {
-    "noun": "n", "verb": "v", "adjective": "adj", "adverb": "adv",
-    "preposition": "prep", "conjunction": "conj", "pronoun": "pron",
-    "exclamation": "int", "interjection": "int", "article": "art",
-    "determiner": "art", "number": "num", "numeral": "num",
-}
+POS_PATTERNS = (
+    (re.compile(r"^(?:noun|n(?:\.|[\s,/]|$)|(?:plural|countable|uncountable)\s+noun(?:\.|[\s,/]|$))"), "n"),
+    (re.compile(r"^(?:vt(?:\.|[\s,/]|$)|transitive\s+verb(?:\.|[\s,/]|$))"), "vt"),
+    (re.compile(r"^(?:vi(?:\.|[\s,/]|$)|intransitive\s+verb(?:\.|[\s,/]|$))"), "vi"),
+    (re.compile(r"^(?:verb|vti(?:\.|[\s,/]|$)|v(?:\.|[\s,/]|$)|(?:auxiliary|modal|linking|phrasal)\s+verb(?:\.|[\s,/]|$))"), "v"),
+    (re.compile(r"^(?:adjective|adj(?:\.|[\s,/]|$))"), "adj"),
+    (re.compile(r"^(?:adverb|adv(?:\.|[\s,/]|$))"), "adv"),
+    (re.compile(r"^(?:preposition|prep(?:\.|[\s,/]|$))"), "prep"),
+    (re.compile(r"^(?:conjunction|conj(?:\.|[\s,/]|$))"), "conj"),
+    (re.compile(r"^(?:pronoun|pron(?:\.|[\s,/]|$))"), "pron"),
+    (re.compile(r"^(?:exclamation|interjection|exclam(?:\.|[\s,/]|$)|interj(?:\.|[\s,/]|$)|int(?:\.|[\s,/]|$))"), "int"),
+    (re.compile(r"^(?:number|numeral|num(?:\.|[\s,/]|$)|(?:ordinal|cardinal)\s+number(?:\.|[\s,/]|$))"), "num"),
+    (re.compile(r"^(?:article|art(?:\.|[\s,/]|$)|(?:definite|indefinite)\s+article(?:\.|[\s,/]|$)|determiner|det(?:\.|[\s,/]|$))"), "art"),
+)
 PHONETIC_RE = re.compile(r"^(?:\[.*\]|/.*?/?)$")
 CHINESE_RE = re.compile(r"[\u3400-\u9fff]")
 POS_RE = re.compile(r"^(?:n|v|vi|vt|adj|adv|prep|conj|pron|int|art|num)\.")
+
+
+def normalize_pos(value: object) -> str:
+    if not isinstance(value, str):
+        return "other"
+    part = value.strip().lower()
+    if not part:
+        return "other"
+    for pattern, normalized in POS_PATTERNS:
+        if pattern.match(part):
+            return normalized
+    return "other"
 
 
 def normalize(value: str) -> str:
@@ -96,7 +116,7 @@ def dictionary_data(entry: dict) -> tuple[str, str, list[dict], list[dict]]:
     seen_examples: set[tuple[str, str]] = set()
     for sense in relevant_senses(entry):
         definition = str(sense.get("definition_zh") or "").strip()
-        part = POS.get(str(sense.get("pos") or "").lower().rstrip("."), "other")
+        part = normalize_pos(sense.get("pos"))
         if definition:
             grouped.setdefault(part, []).append(definition)
         for example in sense.get("examples") or []:

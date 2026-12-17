@@ -17,6 +17,7 @@ import CollectionDialog from "@components/vocabulary/CollectionDialog";
 import Footer from "@components/ui/layout/Footer";
 import { toast } from "@components/ui/feedback/toast";
 import { ApiError, dictionaryApi, vocabularyDrillApi, type DrillMeaning, type DrillPartOfSpeech, type VocabularyCollection, type VocabularyPhonetic } from "@lib/client-api";
+import { normalizeDictionaryPartOfSpeech } from "@lib/vocabulary-practice/part-of-speech";
 import { useAuth } from "@lib/client-api/use-auth";
 import { useI18n } from "@lib/i18n/app";
 import { useDocumentTitle } from "@hooks/app/useDocumentTitle";
@@ -69,12 +70,6 @@ const POS_COLORS: Record<string, "primary" | "secondary" | "success" | "info" | 
   exclamation: "error",
   determiner: "info",
   abbreviation: "default",
-};
-
-const DICTIONARY_POS_MAP: Record<string, DrillPartOfSpeech> = {
-  noun: "n", verb: "v", adjective: "adj", adverb: "adv",
-  preposition: "prep", conjunction: "conj", pronoun: "pron",
-  exclamation: "int", interjection: "int", number: "num", numeral: "num", article: "art",
 };
 
 function labelChipColor(key: string): "primary" | "secondary" | "success" | "info" | "warning" | "default" {
@@ -202,7 +197,7 @@ export function DictionaryLookup({ initialWord = "", embedded = false }: { initi
     const seenParts = new Set<DrillPartOfSpeech>();
     const meanings: DrillMeaning[] = (entry.senses || []).flatMap(sense => {
       const text = (sense.definition_zh?.trim() || sense.definition_en?.trim() || "");
-      const partOfSpeech = DICTIONARY_POS_MAP[sense.pos?.toLowerCase() || ""] || "other";
+      const partOfSpeech = normalizeDictionaryPartOfSpeech(sense.pos);
       if (!text || seenParts.has(partOfSpeech)) return [];
       seenParts.add(partOfSpeech);
       return [{ partOfSpeech, text }];
