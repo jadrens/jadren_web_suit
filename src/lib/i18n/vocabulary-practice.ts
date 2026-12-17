@@ -1,7 +1,7 @@
 import type { Locale } from "@lib/i18n/app";
 
 const en = {
-  answerAnyMeaning: "Write any one Chinese meaning", showMeaningHint: "Show English clues", hideMeaningHint: "Hide clues", englishMeaningHints: "English clues", referenceMeanings: "Reference meanings", forgotHint: "Hint", retypeNotice: "Hints are hidden — retype the answer from memory to continue. Press ; to peek again.",
+  answerAnyMeaning: "Write any one Chinese meaning", showMeaningHint: "Show English clues", hideMeaningHint: "Hide clues", englishMeaningHints: "English clues", referenceMeanings: "Reference meanings", forgotHint: "Hint", retypeNotice: "Retype the word to continue.",
   pronunciationUnavailable: "Pronunciation is unavailable for this word.",
   pronunciationRateLimited: "Too many pronunciation requests. Try again later.",
   favoriteToDefaultWithShortcut: "Save to default (Ctrl + M)",
@@ -16,7 +16,7 @@ const en = {
 };
 
 const zh: typeof en = {
-  answerAnyMeaning: "写出任意一个中文义项", showMeaningHint: "显示英文提示", hideMeaningHint: "隐藏提示", englishMeaningHints: "英文词典提示", referenceMeanings: "参考释义", forgotHint: "提示", retypeNotice: "提示已隐藏 —— 请凭记忆重新输入答案以继续。按 ; 可再次查看答案。",
+  answerAnyMeaning: "写出任意一个中文义项", showMeaningHint: "显示英文提示", hideMeaningHint: "隐藏提示", englishMeaningHints: "英文词典提示", referenceMeanings: "参考释义", forgotHint: "提示", retypeNotice: "请重新输入该单词以继续。",
   pronunciationUnavailable: "这个单词暂时无法播放发音。",
   pronunciationRateLimited: "发音请求过于频繁，请稍后重试。",
   favoriteToDefaultWithShortcut: "收藏到 default（Ctrl + M）",
