@@ -17,7 +17,10 @@ function rejectUpgrade(socket: Duplex, status: number, message: string) {
 /** Browsers must come from the exact public origin, including behind nginx TLS. */
 export function validWebSocketOrigin(request: IncomingMessage) {
   try {
-    const scheme = request.headers["x-forwarded-proto"] ?? "http";
+    const rawProto = request.headers["x-forwarded-proto"];
+    const scheme = typeof rawProto === "string"
+      ? rawProto.split(",").map((part) => part.trim().toLowerCase()).filter(Boolean).at(-1) ?? "http"
+      : "http";
     if (scheme !== "http" && scheme !== "https") return false;
     return typeof request.headers.origin === "string" && request.headers.origin === `${scheme}://${request.headers.host}`;
   } catch { return false; }
@@ -76,10 +79,19 @@ export function attachRpcWebSocket(
     // even when a client rapidly sends request/cancel pairs.
     const active = new Set<AbortController>();
 
+    const MAX_SEND_BUFFER_BYTES = MAX_FRAME_BYTES * 4;
     const reply = (id: string, status: number, headers: [string, string][], body: Uint8Array) => {
       if (ws.readyState !== WebSocket.OPEN) return;
       const frame = encodeRpcFrame({ type: "response", id, status, headers }, body);
-      if (ws.bufferedAmount + frame.byteLength > MAX_FRAME_BYTES) { ws.close(1013, "RPC send buffer full"); return; }
+      if (frame.byteLength > MAX_FRAME_BYTES) {
+        const errFrame = encodeRpcFrame(
+          { type: "response", id, status: 502, headers: [["content-type", "application/json"]] },
+          new TextEncoder().encode(JSON.stringify({ code: "resource_exhausted", message: "RPC response frame too large" })),
+        );
+        if (ws.bufferedAmount + errFrame.byteLength <= MAX_SEND_BUFFER_BYTES) ws.send(errFrame);
+        return;
+      }
+      if (ws.bufferedAmount + frame.byteLength > MAX_SEND_BUFFER_BYTES) { ws.close(1013, "RPC send buffer full"); return; }
       ws.send(frame);
     };
     const failure = (id: string, status: number, code: string, message: string) =>

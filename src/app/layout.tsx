@@ -47,12 +47,18 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
       data-theme={theme}
       suppressHydrationWarning
       className={`${inter.variable} ${nunito.variable}`}
-      style={{ maxWidth: "100vw", overflowX: "hidden", hyphens: "auto", overflowWrap: "break-word", colorScheme: theme }}
+      style={{ maxWidth: "100vw", overflowX: "clip", overflowWrap: "break-word", colorScheme: theme }}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="min-h-screen antialiased" suppressHydrationWarning>
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[11000] focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[var(--paper)] focus:text-[var(--foreground)] focus:shadow-lg"
+        >
+          {locale === "zh" ? "跳至正文" : "Skip to main content"}
+        </a>
         <AppRouterCacheProvider><ThemeProvider initialTheme={theme}><ThemeRegistry><ToastProvider /><LocaleProvider initialLocale={locale}><AuthLifecycle><NavbarLoginStatusProvider><LoadingBar /><Navbar />{children}</NavbarLoginStatusProvider></AuthLifecycle></LocaleProvider></ThemeRegistry></ThemeProvider></AppRouterCacheProvider>
       </body>
     </html>

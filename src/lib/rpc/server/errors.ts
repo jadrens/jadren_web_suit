@@ -11,8 +11,9 @@ export function apiFailure(
   status: number,
   code = "request_error",
   rpcCode: Code = codeOfHttpStatus(status),
+  metadata?: Record<string, string>,
 ) {
-  return new ConnectError(message, rpcCode, undefined, [
+  return new ConnectError(message, rpcCode, metadata, [
     { desc: ErrorDetailSchema, value: { code } },
   ]);
 }

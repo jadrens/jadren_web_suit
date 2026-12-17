@@ -158,7 +158,7 @@ export const sentencePracticeService: ServiceImpl<typeof SentencePracticeService
     const { usageId } = request;
     const cleared = await withTransaction(async (client) => {
       const items = await client.query<CollectionUsageItemRow>(
-        `${USAGE_ITEMS_SQL} WHERE c.user_id=$1 FOR UPDATE OF i`,
+        `${USAGE_ITEMS_SQL} WHERE c.user_id=$1 ORDER BY i.collection_id, i.dataset, i.source_word_id FOR UPDATE OF i`,
         [user.sub]
       );
       const item = items.rows.find((row) => collectionUsages(row).some((usage) => usage.usageId === usageId));
@@ -192,12 +192,13 @@ export const sentencePracticeService: ServiceImpl<typeof SentencePracticeService
 
     const saved = await withTransaction(async (client) => {
       const items = await client.query<CollectionUsageItemRow>(
-        `${USAGE_ITEMS_SQL} WHERE c.user_id=$1 FOR UPDATE OF i`,
+        `${USAGE_ITEMS_SQL} WHERE c.user_id=$1 ORDER BY i.collection_id, i.dataset, i.source_word_id FOR UPDATE OF i`,
         [user.sub]
       );
       const item = items.rows.find((row) => collectionUsages(row).some((usage) => usage.usageId === usageId));
       if (!item) return null;
-      const meaning = collectionMeanings(item.meanings).find((candidate) => collectionUsage(item, candidate).usageId === usageId)!;
+      const meaning = collectionMeanings(item.meanings).find((candidate) => collectionUsage(item, candidate).usageId === usageId);
+      if (!meaning) return null;
       const current = collectionUsage(item, meaning);
       const practice = collectionSentencePractice(item.sentence_practice);
       const existing = practice[usageId];
@@ -432,8 +433,9 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
     const { dataset, mode } = drillParameters(request.dataset, request.mode);
     const search = request.query.trim();
     if (!search) return { matches: [] };
+    const escaped = search.replace(/[\\%_]/g, "\\$&");
     const condition = mode === "phonetic" ? "(phonetic_br <> '' OR phonetic_us <> '')" : "chinese <> ''";
-    const matches = readDatabase(dataset, (database) => database.query<{ id: number; english: string }, [string]>(`SELECT id, english FROM words WHERE (${condition}) AND english LIKE ? COLLATE NOCASE ORDER BY english LIMIT 20`).all(`%${search}%`));
+    const matches = readDatabase(dataset, (database) => database.query<{ id: number; english: string }, [string]>(`SELECT id, english FROM words WHERE (${condition}) AND english LIKE ? ESCAPE '\\' COLLATE NOCASE ORDER BY english LIMIT 20`).all(`%${escaped}%`));
     return { matches };
   },
 
@@ -450,8 +452,13 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
     const word = request.word.trim();
     if (!/^[a-zA-Z][a-zA-Z '-]{0,98}$/.test(word)) throw apiFailure("Invalid word", 400, "invalid_word");
     if (!onlineDictionaryLimiter().consume(requestIp(headersOf(context)))) {
-      context.responseHeader.set("Retry-After", "60");
-      throw apiFailure("Too many dictionary lookups. Try again in a minute.", 429, "rate_limited");
+      throw apiFailure(
+        "Too many dictionary lookups. Try again in a minute.",
+        429,
+        "rate_limited",
+        undefined,
+        { "Retry-After": "60" },
+      );
     }
     const response = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`, {
       headers: { accept: "application/json" },
@@ -544,13 +551,17 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
   async saveProgress(request, context) {
     const user = await verifiedVocabularyUser(headersOf(context));
     const dataset = (request.dataset || "ncee").trim();
+    const validOrder =
+      request.order.length <= 20000 &&
+      request.order.every((value) => Number.isInteger(value) && value >= -2147483648 && value <= 2147483647);
     if (
       !["phonetic", "meaning", "word"].includes(request.mode) ||
       !dataset ||
       dataset.length > 120 ||
       !Number.isInteger(request.index) ||
       request.index < 0 ||
-      request.order.length > 20000
+      request.index > request.order.length ||
+      !validOrder
     ) {
       throw apiFailure("Invalid progress", 400, "invalid_progress");
     }
@@ -663,7 +674,7 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
         [user.sub, collectionId, dataset, sourceWordId]
       );
       if (!peek.rows.length) return null;
-      const isRestore = peek.rows[0].name.toLocaleLowerCase() === "transferred";
+      const isRestore = peek.rows[0].name.toLowerCase() === "transferred";
       let destinationCollectionId: string;
       let destinationDataset = dataset;
       let destinationSourceWordId = sourceWordId;

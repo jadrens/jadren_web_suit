@@ -6,6 +6,7 @@ import AUTH_CONFIG from "@config/app/auth";
 
 const WINDOW_MS = 15 * 60 * 1000;
 const IDENTIFIER_IP_MAX_ATTEMPTS = 8;
+const IDENTIFIER_MAX_ATTEMPTS = 24;
 const IP_MAX_ATTEMPTS = 30;
 
 interface CountRow {
@@ -45,6 +46,8 @@ export function createLoginRateLimiter(
     );
     CREATE INDEX IF NOT EXISTS login_attempt_identifier_ip_time_idx
       ON login_attempt_monitor (identifier_key, ip, attempted_at);
+    CREATE INDEX IF NOT EXISTS login_attempt_identifier_time_idx
+      ON login_attempt_monitor (identifier_key, attempted_at);
     CREATE INDEX IF NOT EXISTS login_attempt_ip_time_idx
       ON login_attempt_monitor (ip, attempted_at);
   `);
@@ -56,6 +59,11 @@ export function createLoginRateLimiter(
     `SELECT COUNT(*) AS count
        FROM login_attempt_monitor
       WHERE identifier_key = ? AND ip = ? AND attempted_at >= ?`
+  );
+  const countIdentifier = database.query<CountRow, [string, number]>(
+    `SELECT COUNT(*) AS count
+       FROM login_attempt_monitor
+      WHERE identifier_key = ? AND attempted_at >= ?`
   );
   const countIp = database.query<CountRow, [string, number]>(
     `SELECT COUNT(*) AS count
@@ -79,6 +87,10 @@ export function createLoginRateLimiter(
       const identifierIpCount =
         countIdentifierIp.get(key, ip, windowStart)?.count ?? 0;
       if (identifierIpCount >= IDENTIFIER_IP_MAX_ATTEMPTS) return false;
+
+      const identifierCount =
+        countIdentifier.get(key, windowStart)?.count ?? 0;
+      if (identifierCount >= IDENTIFIER_MAX_ATTEMPTS) return false;
 
       const ipCount = countIp.get(ip, windowStart)?.count ?? 0;
       if (ipCount >= IP_MAX_ATTEMPTS) return false;

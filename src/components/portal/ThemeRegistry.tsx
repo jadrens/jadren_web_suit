@@ -10,10 +10,10 @@ const FONT_FAMILY = 'var(--font-inter), "MiSans", var(--font-nunito), system-ui,
 const lightTheme = createTheme({
   palette: {
     mode: "light",
-    primary: { main: "#89a0d2", light: "#a8b5c9", dark: "#7081a6" },
-    secondary: { main: "#c9a87c", light: "#d4bc94", dark: "#b08f5f" },
+    primary: { main: "#4a6494", light: "#6d85b3", dark: "#364b73" },
+    secondary: { main: "#8a683b", light: "#a88656", dark: "#6b4f2b" },
     background: { default: "#f8f6f3", paper: "#fdfcfb" },
-    text: { primary: "#3d3d3d", secondary: "#474747" },
+    text: { primary: "#3d3d3d", secondary: "#66625c" },
     divider: "#e8e4df",
     action: { hover: "#f0ede8", selected: "#e8e4df" },
   },

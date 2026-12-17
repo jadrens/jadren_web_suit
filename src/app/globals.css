@@ -4,9 +4,9 @@
 
 :root {
   --background: #f8f6f3;
-  --foreground: #4a4a4a;
-  --primary: #89a0d2;
-  --secondary: #c9a87c;
+  --foreground: #3d3d3d;
+  --primary: #4a6494;
+  --secondary: #8a683b;
   --paper: #fdfcfb;
   --divider: #e8e4df;
   --hover: #f0ede8;
@@ -26,14 +26,16 @@
   :root {
     --background: #1e1e1e;
     --foreground: #e8e4df;
+    --primary: #9db4d4;
+    --secondary: #c9a87c;
   }
 }
 
 [data-theme="light"] {
   --background: #f8f6f3;
-  --foreground: #4a4a4a;
-  --primary: #89a0d2;
-  --secondary: #c9a87c;
+  --foreground: #3d3d3d;
+  --primary: #4a6494;
+  --secondary: #8a683b;
   --paper: #fdfcfb;
   --divider: #e8e4df;
   --hover: #f0ede8;
@@ -62,18 +64,35 @@
   }
 
   a {
-    color: #8b9dc3;
+    color: var(--primary);
     text-decoration: none;
     transition: color 0.2s ease;
   }
 
   a:hover {
-    color: #c9a87c;
+    color: var(--secondary);
+  }
+
+  :is(a, button, input, textarea, select, [tabindex]):focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+
+  .prose {
+    hyphens: auto;
   }
 
   code,
   pre {
     font-family: var(--font-jetbrains-mono), "JetBrains Mono", Consolas, monospace;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html,
+  body,
+  a {
+    transition: none !important;
   }
 }
 
@@ -102,8 +121,6 @@ html.theme-transition * {
 @media (max-width: 599.95px) {
   .page-below-navbar { min-height: calc(100dvh - 56px); }
 }
-
-text { z-index: 3; }
 
 ::selection {
   background: #c9a87c;

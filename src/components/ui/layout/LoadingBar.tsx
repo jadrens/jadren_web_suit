@@ -29,9 +29,10 @@ export default function LoadingBar() {
       }}
     >
       <div
+        className="loading-bar-track"
         style={{
           height: "100%",
-          background: "linear-gradient(90deg, transparent, #1976d2, transparent)",
+          background: "linear-gradient(90deg, transparent, var(--primary), transparent)",
           animation: loading ? "loading-bar 0.6s ease-in-out infinite" : "none",
         }}
       />
@@ -39,6 +40,11 @@ export default function LoadingBar() {
         @keyframes loading-bar {
           0% { transform: translateX(-100%); }
           100% { transform: translateX(100%); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .loading-bar-track {
+            animation: none !important;
+          }
         }
       `}</style>
     </div>

@@ -67,7 +67,7 @@ async function quickLinkUser(headers: { headers: Headers }) {
     if (error instanceof Error && error.message.includes("JWT_SECRET")) throw error;
     throw apiFailure("Token is invalid or expired", 401, "invalid_token");
   }
-  if (user.status === 2) throw apiFailure("Account is unavailable", 403, "account_unavailable");
+  if (user.status !== 1) throw apiFailure("Account is unavailable", 403, "account_unavailable");
   return user;
 }
 
@@ -328,7 +328,7 @@ export const reminderService: ServiceImpl<typeof ReminderService> = {
       `UPDATE reminder_event
           SET status = $3,
               next_remind_at = CASE
-                WHEN $3 = 'active' AND next_remind_at <= NOW() THEN NOW()
+                WHEN $3 = 'active' AND (next_remind_at IS NULL OR next_remind_at <= NOW()) THEN NOW()
                 ELSE next_remind_at
               END,
               updated_at = NOW()
@@ -431,7 +431,7 @@ interface BackupRow {
   updated_at: Date | string;
 }
 
-const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 async function backupUser(headers: { headers: Headers }) {
   const token = bearerToken(headers);
@@ -472,8 +472,9 @@ export const llmSettingsService: ServiceImpl<typeof LlmSettingsService> = {
     const user = await backupUser(headersOf(context));
     const { version, salt, iv, ciphertext } = request;
     if (
-      version !== 1 || salt.length > 64 || !BASE64.test(salt) ||
-      iv.length > 64 || !BASE64.test(iv) ||
+      version !== 1 ||
+      salt.length < 16 || salt.length > 64 || !BASE64.test(salt) ||
+      iv.length < 16 || iv.length > 64 || !BASE64.test(iv) ||
       ciphertext.length === 0 || ciphertext.length > 262144 || !BASE64.test(ciphertext)
     ) {
       throw apiFailure("Invalid encrypted backup", 400, "invalid_backup");

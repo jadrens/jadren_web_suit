@@ -32,6 +32,10 @@ const attemptLimiter = () =>
 
 const attemptKey = (email: string, purpose: EmailCodePurpose) => `${purpose}:${email}`;
 
+export function resetEmailCodeAttempts(email: string, purpose: EmailCodePurpose) {
+  attemptLimiter().reset(attemptKey(email, purpose));
+}
+
 /** Creates (or replaces) the pending code for `email` and mails it. */
 export async function issueEmailCode(input: {
   email: string;
@@ -43,6 +47,12 @@ export async function issueEmailCode(input: {
   const codeBcrypt = await bcrypt.hash(code, 10);
   const sentAt = new Date();
   const expiresAt = new Date(sentAt.getTime() + CODE_LIFETIME_MINUTES * 60_000);
+  const previous = firstRow(
+    (await db.query<{ code_bcrypt: string; expire_at: Date }>(
+      "SELECT code_bcrypt, expire_at FROM email_code WHERE email = $1 AND purpose = $2",
+      [input.email, input.purpose]
+    )).rows
+  );
   await db.query(
     `INSERT INTO email_code (email, purpose, code_bcrypt, expire_at)
      VALUES ($1, $2, $3, $4)
@@ -51,9 +61,27 @@ export async function issueEmailCode(input: {
            expire_at = EXCLUDED.expire_at`,
     [input.email, input.purpose, codeBcrypt, expiresAt]
   );
-  // A fresh code gets a fresh set of attempts; sending is rate-limited separately.
-  attemptLimiter().reset(attemptKey(input.email, input.purpose));
-  await sendVerificationEmail(input.userId, input.email, code, input.locale, input.purpose);
+  try {
+    await sendVerificationEmail(input.userId, input.email, code, input.locale, input.purpose);
+  } catch (error) {
+    // Restore any still-valid previous code if mail delivery failed.
+    if (previous && previous.expire_at.getTime() > Date.now()) {
+      await db.query(
+        `UPDATE email_code
+            SET code_bcrypt = $3, expire_at = $4
+          WHERE email = $1 AND purpose = $2 AND code_bcrypt = $5`,
+        [input.email, input.purpose, previous.code_bcrypt, previous.expire_at, codeBcrypt]
+      ).catch(() => undefined);
+    } else {
+      await db.query(
+        "DELETE FROM email_code WHERE email = $1 AND purpose = $2 AND code_bcrypt = $3",
+        [input.email, input.purpose, codeBcrypt]
+      ).catch(() => undefined);
+    }
+    throw error;
+  }
+  // A fresh code gets a fresh set of attempts only after delivery succeeds.
+  resetEmailCodeAttempts(input.email, input.purpose);
   return { sentAt, expiresAt };
 }
 
@@ -61,7 +89,8 @@ export async function issueEmailCode(input: {
  * Checks `code` and deletes it when it matches. Run it inside the transaction
  * that acts on the code, so a failure later in that transaction keeps the
  * code. Every check counts as an attempt before the code is even read, which
- * also bounds parallel guessing.
+ * also bounds parallel guessing. Callers should call `resetEmailCodeAttempts`
+ * after the enclosing transaction commits.
  */
 export async function consumeEmailCode(
   client: QueryClient,
@@ -88,5 +117,4 @@ export async function consumeEmailCode(
   if (!(await bcrypt.compare(code, row.code_bcrypt))) throw new EmailCodeError("invalid_verification_code");
 
   await client.query("DELETE FROM email_code WHERE email = $1 AND purpose = $2", [email, purpose]);
-  attemptLimiter().reset(attemptKey(email, purpose));
 }

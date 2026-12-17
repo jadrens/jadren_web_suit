@@ -125,5 +125,23 @@ function normalizeIp(value: string) {
   if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(ip)) {
     ip = ip.slice(0, ip.lastIndexOf(":"));
   }
-  return isIP(ip) ? ip : value === "unknown" ? "unknown" : null;
+  const version = isIP(ip);
+  if (version === 4) return ip;
+  if (version === 6) {
+    try {
+      const canonical = new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+      // Unwrap IPv4-mapped IPv6 addresses (e.g. ::ffff:192.0.2.1 -> ::ffff:c000:201)
+      // so IPv4 and IPv4-mapped IPv6 share the same rate-limit bucket.
+      const mapped = canonical.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (mapped) {
+        const hi = parseInt(mapped[1], 16);
+        const lo = parseInt(mapped[2], 16);
+        return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+      }
+      return canonical;
+    } catch {
+      return ip;
+    }
+  }
+  return value === "unknown" ? "unknown" : null;
 }
