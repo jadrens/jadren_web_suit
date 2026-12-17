@@ -6,7 +6,7 @@ import type { SentencePracticeService, VocabularyDrillService } from "@gen/jadre
 import { db, withTransaction } from "@lib/auth/db";
 import { requestIp } from "@lib/auth/email-send-rate-limit";
 import { nceeDatabasePath } from "@lib/database/paths";
-import { lookupDictionaryEntry, normalizeDictionaryKey } from "@lib/dictionary/server";
+import { lookupDictionaryEntry, normalizeDictionaryKey, type DictionaryEntry } from "@lib/dictionary/server";
 import { sharedLimiter } from "@lib/rate-limit/sqlite-window";
 import { refreshCollectionOrders } from "@lib/vocabulary-practice/collection-order-server";
 import { reviewItemKey } from "@lib/vocabulary-practice/collection-order";
@@ -25,6 +25,7 @@ import {
   verifiedVocabularyUser,
   type CollectionUsageItemRow,
 } from "@lib/vocabulary-practice/server";
+import { resolveOtherMeanings, type MeaningItem } from "@lib/vocabulary-practice/part-of-speech";
 import { dictionaryQuizSenses, hintsForSenseKeys, meaningsForSenseKeys } from "@lib/vocabulary-practice/word-quiz";
 import type { DrillMeaning } from "@lib/client-api/types";
 import { apiFailure, isUniqueViolation } from "../errors";
@@ -257,24 +258,46 @@ function jsonArray(value: string): Array<Record<string, unknown>> {
   return Array.isArray(parsed) ? parsed.filter((item): item is Record<string, unknown> => !!item && typeof item === "object") : [];
 }
 
+function repairOtherMeanings(
+  word: string,
+  meanings: MeaningItem[],
+  cache?: Map<string, DictionaryEntry | null>,
+): MeaningItem[] {
+  if (!meanings.some((meaning) => meaning.partOfSpeech === "other")) return meanings;
+  const key = normalizeDictionaryKey(word);
+  if (!key) return meanings;
+  let entry: DictionaryEntry | null | undefined = cache?.get(key);
+  if (entry === undefined) {
+    try {
+      entry = lookupDictionaryEntry(word)?.entry ?? null;
+    } catch {
+      entry = null;
+    }
+    cache?.set(key, entry);
+  }
+  return entry ? resolveOtherMeanings(meanings, entry) : meanings;
+}
+
 function wordsByIds(dataset: Dataset, mode: Mode, ids: number[]) {
   return readDatabase(dataset, (database) => {
     const condition = mode === "phonetic" ? "AND (phonetic_br <> '' OR phonetic_us <> '')" : "AND chinese <> ''";
     const placeholders = ids.map(() => "?").join(",");
     const rows = database.query<WordRow, number[]>(`SELECT id, english, phonetic, chinese, phonetic_br, phonetic_us, meanings_json, examples_json FROM words WHERE id IN (${placeholders}) ${condition}`).all(...ids);
+    const dictionaryCache = new Map<string, DictionaryEntry | null>();
     const byId = new Map(rows.map((word) => {
       const duplicates = mode === "meaning" ? database.query<{ english: string }, [string]>("SELECT english FROM words WHERE chinese = ? ORDER BY english").all(word.chinese) : [];
       const phonetics = [
         ...(word.phonetic_br ? [{ accent: "uk", text: word.phonetic_br }] : []),
         ...(word.phonetic_us ? [{ accent: "us", text: word.phonetic_us }] : []),
       ];
+      const rawMeanings = jsonArray(word.meanings_json).map((meaning) => ({
+        text: String(meaning.text ?? ""),
+        partOfSpeech: String(meaning.partOfSpeech ?? "other"),
+      }));
       return [word.id, {
         id: word.id, english: word.english, phonetic: word.phonetic, chinese: word.chinese,
         phonetics,
-        meanings: jsonArray(word.meanings_json).map((meaning) => ({
-          text: String(meaning.text ?? ""),
-          partOfSpeech: String(meaning.partOfSpeech ?? "other"),
-        })),
+        meanings: repairOtherMeanings(word.english, rawMeanings, dictionaryCache),
         examples: jsonArray(word.examples_json).map((example) => ({ en: String(example.en ?? ""), zh: String(example.zh ?? "") })),
         hintIndexes: randomHintIndexes(word.english), duplicateCount: duplicates.length,
       }] as const;
@@ -473,6 +496,7 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
       db.query<{ dataset: string; mode: string; word_order: number[]; current_index: number; order_generated_at: Date | null }>("SELECT dataset,mode,word_order,current_index,order_generated_at FROM vocabulary_drill_progress WHERE user_id=$1", [user.sub]),
     ]);
     const now = Date.now();
+    const dictionaryCache = new Map<string, DictionaryEntry | null>();
     context.responseHeader.set("Cache-Control", "private, no-store");
     return {
       collections: collections.rows.map((collection) => {
@@ -494,7 +518,7 @@ export const vocabularyDrillService: ServiceImpl<typeof VocabularyDrillService> 
                 word: item.word,
                 phonetic: formatVocabularyPhonetics(phonetics, item.phonetic),
                 phonetics,
-                meanings: meaningsFromDatabase(item.meanings),
+                meanings: repairOtherMeanings(item.word, meaningsFromDatabase(item.meanings), dictionaryCache),
                 pluralForms: item.plural_forms,
                 pastForms: item.past_forms,
                 example: item.example,

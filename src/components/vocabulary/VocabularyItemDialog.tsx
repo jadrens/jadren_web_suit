@@ -9,11 +9,11 @@ import CollectionDialog from "@components/vocabulary/CollectionDialog";
 import { useDialogOperation, useDialogAccountKey } from "./use-dialog-operation";
 import { toast } from "@components/ui/feedback/toast";
 import { ApiError, dictionaryApi, vocabularyDrillApi, type DrillMeaning, type DrillPartOfSpeech, type VocabularyCollection, type VocabularyCollectionItem, type VocabularyPhonetic } from "@lib/client-api";
+import { normalizeDictionaryPartOfSpeech } from "@lib/vocabulary-practice/part-of-speech";
 import { getLlmModels, getLlmProfiles, LlmClient } from "@lib/llm";
 
 const partsOfSpeech: DrillPartOfSpeech[] = ["vt", "vi", "v", "adj", "adv", "n", "prep", "conj", "pron", "int", "num", "art", "other"];
 const emptyMeaning = (): DrillMeaning => ({ partOfSpeech: "n", text: "" });
-const dictionaryPartsOfSpeech: Record<string, DrillPartOfSpeech> = { noun: "n", verb: "v", adjective: "adj", adverb: "adv", preposition: "prep", conjunction: "conj", pronoun: "pron", exclamation: "int", interjection: "int", number: "num", numeral: "num", article: "art" };
 
 interface Props {
   open: boolean;
@@ -106,7 +106,7 @@ function VocabularyItemDialogContent({ open, locale, collections, initialCollect
       const seenParts = new Set<DrillPartOfSpeech>();
       const dictionaryMeanings = entry.senses.flatMap(sense => {
         const text = sense.definition_zh?.trim();
-        const partOfSpeech = dictionaryPartsOfSpeech[sense.pos?.toLowerCase() || ""] || "other";
+        const partOfSpeech = normalizeDictionaryPartOfSpeech(sense.pos);
         if (!text || seenParts.has(partOfSpeech)) return [];
         seenParts.add(partOfSpeech);
         return [{ partOfSpeech, text }];
@@ -121,8 +121,8 @@ function VocabularyItemDialogContent({ open, locale, collections, initialCollect
       const firstExample = entry.senses.flatMap(sense => sense.examples || []).find(item => item.en?.trim())?.en || "";
       if (firstDefinition) setDefinition(current => current || firstDefinition);
       if (firstExample) setExample(current => current || firstExample);
-      const hasNoun = entry.senses.some(sense => dictionaryPartsOfSpeech[sense.pos?.toLowerCase() || ""] === "n");
-      const hasVerb = entry.senses.some(sense => dictionaryPartsOfSpeech[sense.pos?.toLowerCase() || ""] === "v");
+      const hasNoun = entry.senses.some(sense => normalizeDictionaryPartOfSpeech(sense.pos) === "n");
+      const hasVerb = entry.senses.some(sense => ["v", "vt", "vi"].includes(normalizeDictionaryPartOfSpeech(sense.pos)));
       const missing = {
         meanings: !dictionaryMeanings.length && !meanings.some(item => item.text.trim()),
         phonetics: !foundPhonetics.length && !phonetics.some(item => item.text.trim()),

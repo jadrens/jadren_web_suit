@@ -1,5 +1,6 @@
 import type { DictionaryEntry } from "@lib/dictionary/server";
 import type { DrillMeaning, DrillPartOfSpeech } from "@lib/client-api/types";
+import { normalizeDictionaryPartOfSpeech } from "./part-of-speech";
 
 export interface DictionaryQuizSense {
   key: string;
@@ -7,22 +8,6 @@ export interface DictionaryQuizSense {
   definitionEn: string;
   definitionZh: string;
   registers: string[];
-}
-
-function partOfSpeech(value: unknown): DrillPartOfSpeech {
-  if (typeof value !== "string") return "other";
-  const part = value.trim().toLocaleLowerCase("en");
-  if (/^(noun|n\.)/.test(part)) return "n";
-  if (/^(verb|auxiliary verb|modal verb|linking verb)/.test(part)) return "v";
-  if (/^(adj\.|adjective)/.test(part)) return "adj";
-  if (/^(adv\.|adverb)/.test(part)) return "adv";
-  if (/^(prep\.|preposition)/.test(part)) return "prep";
-  if (/^(conj\.|conjunction)/.test(part)) return "conj";
-  if (/^(pron\.|pronoun)/.test(part)) return "pron";
-  if (/^(exclamation|interjection)/.test(part)) return "int";
-  if (/^(number|ordinal number|numeral)/.test(part)) return "num";
-  if (/^(definite article|indefinite article|article)/.test(part)) return "art";
-  return "other";
 }
 
 function textArray(value: unknown): string[] {
@@ -37,7 +22,7 @@ function candidate(value: unknown): DictionaryQuizSense | null {
   if (!key || !definitionZh) return null;
   return {
     key,
-    partOfSpeech: partOfSpeech(sense.pos),
+    partOfSpeech: normalizeDictionaryPartOfSpeech(sense.pos),
     definitionEn: typeof sense.definition_en === "string" ? sense.definition_en.trim() : "",
     definitionZh,
     registers: textArray(sense.registers),
