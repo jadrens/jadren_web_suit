@@ -2,12 +2,13 @@
 
 import { useState, useEffect } from "react";
 import { useHydrated } from "@hooks/app/useHydrated";
-import { Box, Breadcrumbs, Chip, Tooltip, Typography } from "@mui/material";
-import { useTheme } from "@mui/material/styles";
+import { Box, Breadcrumbs, Button, Chip, Tooltip, Typography } from "@mui/material";
+import { alpha, useTheme } from "@mui/material/styles";
 import Link from "next/link";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import EventIcon from "@mui/icons-material/Event";
 import TextFieldsIcon from "@mui/icons-material/TextFields";
+import ScheduleIcon from "@mui/icons-material/Schedule";
 import LocalOfferIcon from "@mui/icons-material/LocalOffer";
 import EditIcon from "@mui/icons-material/Edit";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -129,8 +130,8 @@ function PostContent({ post, views, slug, incrementView, locale, allPosts, title
             locale={locale}
           />
         )}
-        <Box component="main" sx={{ width: '100%', minWidth: 0, maxWidth: 960, mx: "auto", px: { xs: 3, sm: 4 }, py: { xs: 4, sm: 6 }, overflowWrap: "anywhere" }}>
-          <Breadcrumbs sx={{ mb: 2, animation: 'fadeIn 0.5s ease-out', animationDelay: '0.1s', animationFillMode: 'both' }}>
+        <Box id="main-content" component="main" sx={{ width: '100%', minWidth: 0, maxWidth: 960, mx: "auto", px: { xs: 3, sm: 4 }, py: { xs: 4, sm: 6 }, overflowWrap: "anywhere" }}>
+          <Breadcrumbs sx={{ mb: 2 }}>
             <Link
               href={`/blog/${locale}`}
               className="text-sm text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 no-underline transition-colors duration-200"
@@ -150,9 +151,9 @@ function PostContent({ post, views, slug, incrementView, locale, allPosts, title
                   fontWeight: "bold",
                   fontSize: { xs: "2rem", sm: "3rem" },
                   color: "primary.main",
-                  animation: mounted ? 'slideUp 0.6s ease-out' : 'none',
-                  animationDelay: '0.2s',
+                  animation: mounted ? 'slideUp 0.4s ease-out' : 'none',
                   animationFillMode: 'both',
+                  '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
                 }}
               >
                 {post.title}
@@ -161,13 +162,10 @@ function PostContent({ post, views, slug, incrementView, locale, allPosts, title
                 <Box
                   sx={{
                     display: "flex",
-                    gap: 2,
+                    gap: 1.5,
                     alignItems: "center",
-                    mb: 1,
+                    mb: 1.5,
                     flexWrap: "wrap",
-                    animation: mounted ? 'fadeIn 0.5s ease-out' : 'none',
-                    animationDelay: '0.4s',
-                    animationFillMode: 'both',
                   }}
                 >
                   <Tooltip title={getRelativeTime(post.date, t) + ` ${t.blog.timeAgo.ago}`} arrow>
@@ -176,10 +174,6 @@ function PostContent({ post, views, slug, incrementView, locale, allPosts, title
                       label={post.date.split('T')[0]}
                       size="small"
                       variant="outlined"
-                      sx={{
-                        transition: 'all 0.2s ease',
-                        '&:hover': { transform: 'translateY(-2px)', boxShadow: 2 }
-                      }}
                     />
                   </Tooltip>
                   <Chip
@@ -187,20 +181,18 @@ function PostContent({ post, views, slug, incrementView, locale, allPosts, title
                     label={`${localViews} ${t.blog.views}`}
                     size="small"
                     variant="outlined"
-                    sx={{
-                      transition: 'all 0.2s ease',
-                      '&:hover': { transform: 'translateY(-2px)', boxShadow: 2 }
-                    }}
                   />
                   <Chip
                     icon={<TextFieldsIcon />}
                     label={`${post.word_count} ${t.blog.characters}`}
                     size="small"
                     variant="outlined"
-                    sx={{
-                      transition: 'all 0.2s ease',
-                      '&:hover': { transform: 'translateY(-2px)', boxShadow: 2 }
-                    }}
+                  />
+                  <Chip
+                    icon={<ScheduleIcon />}
+                    label={locale === "zh" ? `约 ${Math.max(1, Math.ceil(post.word_count / 300))} 分钟阅读` : `${Math.max(1, Math.ceil(post.word_count / 300))} min read`}
+                    size="small"
+                    variant="outlined"
                   />
                 </Box>
                 <Box
@@ -208,14 +200,14 @@ function PostContent({ post, views, slug, incrementView, locale, allPosts, title
                     display: "flex",
                     gap: 1,
                     flexWrap: "wrap",
-                    animation: mounted ? 'fadeIn 0.5s ease-out' : 'none',
-                    animationDelay: '0.5s',
-                    animationFillMode: 'both',
                   }}
                 >
                   {post.tags.map((tag) => (
                     <Chip
                       key={tag}
+                      component={Link}
+                      href={`/blog/${locale}?tag=${encodeURIComponent(tag)}`}
+                      clickable
                       icon={<LocalOfferIcon />}
                       label={tag}
                       size="small"
@@ -223,21 +215,15 @@ function PostContent({ post, views, slug, incrementView, locale, allPosts, title
                       sx={{
                         borderColor: 'secondary.main',
                         color: theme.palette.secondary.main,
-                        transition: 'all 0.2s ease',
-                        '&:hover': { transform: 'translateY(-2px)', boxShadow: 2, bgcolor: 'secondary.main', color: theme.palette.secondary.contrastText }
+                        transition: 'background-color 0.2s ease, color 0.2s ease',
+                        '&:hover': { bgcolor: 'secondary.main', color: theme.palette.secondary.contrastText },
                       }}
                     />
                   ))}
                 </Box>
               </Box>
             </Box>
-            <Box
-              sx={{
-                animation: mounted ? 'fadeIn 0.6s ease-out' : 'none',
-                animationDelay: '0.5s',
-                animationFillMode: 'both',
-              }}
-            >
+            <Box>
               {md_content}
             </Box>
             {(prev || next) && (
@@ -245,63 +231,88 @@ function PostContent({ post, views, slug, incrementView, locale, allPosts, title
                 sx={{
                   mt: 6,
                   mb: 2,
-                  display: 'flex',
-                  justifyContent: 'space-between',
+                  display: 'grid',
+                  gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' },
                   gap: 2,
-                  flexWrap: 'wrap',
-                  animation: mounted ? 'fadeIn 0.5s ease-out' : 'none',
-                  animationDelay: '0.6s',
-                  animationFillMode: 'both',
                 }}
               >
-                <Box sx={{ display: 'flex', flex: 1, justifyContent: 'flex-start', minWidth: 0 }}>
+                <Box sx={{ minWidth: 0 }}>
                   {prev && (
-                    <Tooltip title={`${t.blog.prevPost}: ${prev.title}`} arrow>
-                      <Chip
-                        component={Link}
-                        href={`/blog/${locale}/${prev.slug}`}
-                        icon={<ArrowBackIcon />}
-                        label={prev.title}
-                        aria-label={`${t.blog.prevPost}: ${prev.title}`}
-                        size="small"
-                        clickable
-                        sx={{ maxWidth: { xs: '100%', sm: 280 } }}
-                      />
-                    </Tooltip>
+                    <Box
+                      component={Link}
+                      href={`/blog/${locale}/${prev.slug}`}
+                      aria-label={`${t.blog.prevPost}: ${prev.title}`}
+                      sx={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 0.5,
+                        p: 2,
+                        height: '100%',
+                        borderRadius: 2.5,
+                        border: 1,
+                        borderColor: 'divider',
+                        color: 'text.primary',
+                        transition: 'border-color 0.2s ease, background-color 0.2s ease',
+                        '&:hover': { borderColor: 'primary.main', bgcolor: alpha(theme.palette.primary.main, 0.06), color: 'text.primary' },
+                      }}
+                    >
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, fontWeight: 600 }}>
+                        <ArrowBackIcon sx={{ fontSize: 14 }} />
+                        {t.blog.prevPost}
+                      </Typography>
+                      <Typography variant="body2" sx={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+                        {prev.title}
+                      </Typography>
+                    </Box>
                   )}
                 </Box>
-                <Box sx={{ display: 'flex', flex: 1, justifyContent: 'flex-end', minWidth: 0 }}>
+                <Box sx={{ minWidth: 0 }}>
                   {next && (
-                    <Tooltip title={`${t.blog.nextPost}: ${next.title}`} arrow>
-                      <Chip
-                        component={Link}
-                        href={`/blog/${locale}/${next.slug}`}
-                        icon={<ArrowForwardIcon />}
-                        label={next.title}
-                        aria-label={`${t.blog.nextPost}: ${next.title}`}
-                        size="small"
-                        clickable
-                        sx={{ maxWidth: { xs: '100%', sm: 280 } }}
-                      />
-                    </Tooltip>
+                    <Box
+                      component={Link}
+                      href={`/blog/${locale}/${next.slug}`}
+                      aria-label={`${t.blog.nextPost}: ${next.title}`}
+                      sx={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'flex-end',
+                        textAlign: 'right',
+                        gap: 0.5,
+                        p: 2,
+                        height: '100%',
+                        borderRadius: 2.5,
+                        border: 1,
+                        borderColor: 'divider',
+                        color: 'text.primary',
+                        transition: 'border-color 0.2s ease, background-color 0.2s ease',
+                        '&:hover': { borderColor: 'primary.main', bgcolor: alpha(theme.palette.primary.main, 0.06), color: 'text.primary' },
+                      }}
+                    >
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, fontWeight: 600 }}>
+                        {t.blog.nextPost}
+                        <ArrowForwardIcon sx={{ fontSize: 14 }} />
+                      </Typography>
+                      <Typography variant="body2" sx={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+                        {next.title}
+                      </Typography>
+                    </Box>
                   )}
                 </Box>
               </Box>
             )}
             <Box sx={{ mt: 4, pt: 2, borderTop: 1, borderColor: 'divider' }}>
               {SITE_CONFIG.articleEditEnabled && (
-                <Chip
+                <Button
                   component={Link}
                   href={`/editor?locale=${locale}&slug=${encodeURIComponent(post.slug)}`}
-                  icon={<EditIcon />}
-                  label={t.blog.editPage}
+                  startIcon={<EditIcon />}
+                  endIcon={<ArrowForwardIcon />}
                   variant="outlined"
                   size="small"
-                  clickable
-                  sx={{ '& .MuiChip-icon': { ml: 1 }, '& .MuiChip-label': { pr: 1.5 } }}
-                  deleteIcon={<ArrowForwardIcon />}
-                  onDelete={() => {}}
-                />
+                  sx={{ borderRadius: 99, textTransform: 'none', fontWeight: 600 }}
+                >
+                  {t.blog.editPage}
+                </Button>
               )}
             </Box>
           </article>

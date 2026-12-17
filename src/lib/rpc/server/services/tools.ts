@@ -340,8 +340,9 @@ export const toolsService: ServiceImpl<typeof ToolsService> = {
     // what the client sent, so its first entry can be forged.
     const forwarded = context.requestHeader.get("x-forwarded-for");
     const realIp = context.requestHeader.get("x-real-ip");
+    const lastForwarded = forwarded?.split(",").map((part) => part.trim()).filter(Boolean).at(-1);
     return {
-      ip: realIp?.trim() || forwarded?.split(",").at(-1)?.trim() || "unknown",
+      ip: realIp?.trim() || lastForwarded || "unknown",
       xForwardedFor: forwarded || undefined,
       xRealIp: realIp || undefined,
     };
@@ -354,8 +355,13 @@ export const toolsService: ServiceImpl<typeof ToolsService> = {
       throw apiFailure("Invalid IP address or hostname", 400, "invalid_ip");
     }
     if (!ipGeoLimiter().consume(requestIp(headersOf(context)))) {
-      context.responseHeader.set("Retry-After", "60");
-      throw apiFailure("Too many IP geolocation lookups. Try again in a minute.", 429, "rate_limited");
+      throw apiFailure(
+        "Too many IP geolocation lookups. Try again in a minute.",
+        429,
+        "rate_limited",
+        undefined,
+        { "Retry-After": "60" },
+      );
     }
 
     // Try the pro API over HTTPS when configured, then fall back to the free tier.
@@ -392,16 +398,27 @@ export const toolsService: ServiceImpl<typeof ToolsService> = {
     const domain = request.domain.trim();
     const rrtype = request.type.toUpperCase() || "A";
     if (!domain) throw apiFailure("Missing domain parameter", 400, "missing_domain");
-    // A host name (or an IP for PTR); anything else is not worth a lookup.
-    if (domain.length > 253 || !/^[A-Za-z0-9_.:-]+$/.test(domain)) {
+    if (!ALLOWED_TYPES.includes(rrtype)) {
+      throw apiFailure(`Unsupported record type: ${rrtype}`, 400, "unsupported_type");
+    }
+    // A host name (or an IP / .arpa name for PTR); anything else is not worth a lookup.
+    if (rrtype === "PTR") {
+      const lower = domain.toLowerCase();
+      const isArpa = /^[a-z0-9.-]+\.(in-addr|ip6)\.arpa\.?$/.test(lower);
+      if (!isIP(domain) && !isArpa) {
+        throw apiFailure("PTR lookup requires a valid IP address or .arpa name", 400, "invalid_domain");
+      }
+    } else if (domain.length > 253 || !/^[A-Za-z0-9_.-]+$/.test(domain)) {
       throw apiFailure("Invalid domain", 400, "invalid_domain");
     }
     if (!dnsLookupLimiter().consume(requestIp(headersOf(context)))) {
-      context.responseHeader.set("Retry-After", "60");
-      throw apiFailure("Too many DNS lookups. Try again in a minute.", 429, "rate_limited");
-    }
-    if (!ALLOWED_TYPES.includes(rrtype)) {
-      throw apiFailure(`Unsupported record type: ${rrtype}`, 400, "unsupported_type");
+      throw apiFailure(
+        "Too many DNS lookups. Try again in a minute.",
+        429,
+        "rate_limited",
+        undefined,
+        { "Retry-After": "60" },
+      );
     }
 
     try {
@@ -439,8 +456,13 @@ export const toolsService: ServiceImpl<typeof ToolsService> = {
       }
     }
     if (!dnsLeakLimiter().consume(requestIp(headersOf(context)))) {
-      context.responseHeader.set("Retry-After", "60");
-      throw apiFailure("Too many DNS leak checks. Try again in a minute.", 429, "rate_limited");
+      throw apiFailure(
+        "Too many DNS leak checks. Try again in a minute.",
+        429,
+        "rate_limited",
+        undefined,
+        { "Retry-After": "60" },
+      );
     }
 
     const results = await Promise.all(

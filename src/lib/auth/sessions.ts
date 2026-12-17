@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { db, firstRow, withTransaction } from "./db";
+import { db, firstRow, withTransaction, type QueryClient } from "./db";
 
 /** A session lasts this long after sign-in; refreshing does not extend it. */
 export const SESSION_SECONDS = 30 * 24 * 60 * 60;
@@ -110,8 +110,8 @@ export async function revokeSessionByToken(token: string) {
   );
 }
 
-export async function revokeUserSessions(userId: string) {
-  await db.query("UPDATE auth_session SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL", [userId]);
+export async function revokeUserSessions(userId: string, client: QueryClient = db) {
+  await client.query("UPDATE auth_session SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL", [userId]);
 }
 
 // --- Cookie ---------------------------------------------------------------
@@ -133,7 +133,14 @@ export function readRefreshCookie(headers: Headers) {
 /** HTTPS as seen by the browser: nginx reports it in X-Forwarded-Proto. */
 function isSecure(headers: Headers) {
   const proto = headers.get("x-forwarded-proto");
-  if (proto) return proto.split(",")[0].trim() === "https";
+  if (proto) {
+    const rightmost = proto
+      .split(",")
+      .map((part) => part.trim().toLowerCase())
+      .filter(Boolean)
+      .at(-1);
+    if (rightmost) return rightmost === "https";
+  }
   const host = headers.get("host") ?? "";
   // Direct connections without a proxy: local development, which may be plain HTTP.
   return !/^(localhost|127\.0\.0\.1|\[::1\]|(?:[\w-]+\.)*jadren\.debug)(:\d+)?$/.test(host);

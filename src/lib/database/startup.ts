@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, open, rename, stat, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, rename, stat, unlink, utimes } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -63,12 +63,13 @@ async function fileExists(path: string) {
 
 async function acquireDownloadLock(lockPath: string) {
   const startedAt = Date.now();
+  const lockToken = randomUUID();
   while (true) {
     try {
       const handle = await open(lockPath, "wx");
       try {
-        await handle.writeFile(`${process.pid}\n${new Date().toISOString()}\n`);
-        return handle;
+        await handle.writeFile(`${lockToken}\n${process.pid}\n${new Date().toISOString()}\n`);
+        return { handle, token: lockToken };
       } catch (writeError) {
         await handle.close().catch(() => undefined);
         await unlink(lockPath).catch(() => undefined);
@@ -79,8 +80,14 @@ async function acquireDownloadLock(lockPath: string) {
 
       const lockStat = await stat(lockPath).catch(() => null);
       if (lockStat && Date.now() - lockStat.mtimeMs > LOCK_STALE_AFTER_MS) {
-        await unlink(lockPath).catch(() => undefined);
-        continue;
+        // Atomically move the stale lock aside before unlinking so two waiters
+        // cannot delete a fresh lock created by the first winner.
+        const stalePath = `${lockPath}.stale-${process.pid}-${randomUUID()}`;
+        const moved = await rename(lockPath, stalePath).then(() => true).catch(() => false);
+        if (moved) {
+          await unlink(stalePath).catch(() => undefined);
+          continue;
+        }
       }
       if (Date.now() - startedAt > LOCK_WAIT_TIMEOUT_MS) {
         throw new Error(`Timed out waiting for database download lock: ${lockPath}`);
@@ -90,13 +97,25 @@ async function acquireDownloadLock(lockPath: string) {
   }
 }
 
+async function releaseOwnedLock(lockPath: string, expectedToken: string) {
+  const content = await readFile(lockPath, "utf8").catch(() => null);
+  if (content && content.split("\n", 1)[0] === expectedToken) {
+    await unlink(lockPath).catch(() => undefined);
+  }
+}
+
 async function downloadMissingDatabase(asset: DatabaseAsset, targetPath: string) {
   if (await fileExists(targetPath)) return;
 
   await mkdir(dirname(targetPath), { recursive: true });
   const lockPath = `${targetPath}.download.lock`;
-  const lockHandle = await acquireDownloadLock(lockPath);
+  const { handle: lockHandle, token: lockToken } = await acquireDownloadLock(lockPath);
   const temporaryPath = `${targetPath}.download-${process.pid}-${randomUUID()}`;
+  const leaseRefresh = setInterval(() => {
+    const now = new Date();
+    void utimes(lockPath, now, now).catch(() => undefined);
+  }, 60_000);
+  leaseRefresh.unref();
 
   try {
     if (await fileExists(targetPath)) return;
@@ -117,9 +136,10 @@ async function downloadMissingDatabase(asset: DatabaseAsset, targetPath: string)
     await rename(temporaryPath, targetPath);
     console.log(`[startup] installed ${asset.name} database at ${targetPath}`);
   } finally {
+    clearInterval(leaseRefresh);
     await unlink(temporaryPath).catch(() => undefined);
     await lockHandle.close().catch(() => undefined);
-    await unlink(lockPath).catch(() => undefined);
+    await releaseOwnedLock(lockPath, lockToken);
   }
 }
 

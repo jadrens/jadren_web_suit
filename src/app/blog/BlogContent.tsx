@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useDeferredValue, useRef } from "react";
+import { useState, useMemo, useDeferredValue, useRef, useEffect } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
@@ -88,6 +88,34 @@ export default function BlogContent({ posts, allViews, locale, allTags }: BlogCo
   const [tagFilterAnchor, setTagFilterAnchor] = useState<HTMLElement | null>(null);
   const [expandedTocSlug, setExpandedTocSlug] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  const urlSyncedRef = useRef(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const initialQuery = params.get("q") ?? "";
+    const initialTags = params.getAll("tag").filter((tag) => allTags.includes(tag));
+    const initialSort = params.get("sort");
+    const initialPage = Number(params.get("page"));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate filter state from URL query once on mount.
+    if (initialQuery) setSearchKeyword(initialQuery);
+    if (initialTags.length > 0) setSelectedTags(Array.from(new Set(initialTags)));
+    if (initialSort === "asc") setSortDesc(false);
+    if (Number.isInteger(initialPage) && initialPage > 1) setPage(initialPage);
+    urlSyncedRef.current = true;
+  }, [allTags]);
+
+  useEffect(() => {
+    if (!urlSyncedRef.current) return;
+    const params = new URLSearchParams();
+    if (searchKeyword.trim()) params.set("q", searchKeyword.trim());
+    for (const tag of selectedTags) params.append("tag", tag);
+    if (!sortDesc) params.set("sort", "asc");
+    if (page > 1) params.set("page", String(page));
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
+  }, [searchKeyword, selectedTags, sortDesc, page]);
+
   const deferredKeyword = useDeferredValue(searchKeyword);
   const normalizedKeyword = deferredKeyword.trim().toLowerCase();
   const isSearchPending = searchKeyword !== deferredKeyword;
@@ -129,7 +157,7 @@ export default function BlogContent({ posts, allViews, locale, allTags }: BlogCo
   const clearFilters = () => { setSearchKeyword(""); setSelectedTags([]); setPage(1); };
 
   return (
-    <Box component="main" ref={mainRef} className="flex-1 mx-auto w-full max-w-4xl sm:px-4 px-6 py-8">
+    <Box id="main-content" component="main" ref={mainRef} className="flex-1 mx-auto w-full max-w-4xl sm:px-4 px-6 py-8">
       <Typography variant="h3" component="h1" gutterBottom sx={{ mb: 3, fontWeight: "bold", fontSize: { xs: "2rem", sm: "3rem" } }}>
         {t.blogPage.posts}
       </Typography>

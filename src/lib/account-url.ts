@@ -1,6 +1,15 @@
+const PRODUCTION_RETURN_HOSTS = ["calico.moe", "jadren.me", "jadren.cn"];
+const DEV_RETURN_HOSTS = [...PRODUCTION_RETURN_HOSTS, "jadren.debug", "localhost"];
+
 export function mainSiteOrigin(host: string, protocol = "https") {
-  const [hostname, port] = host.toLowerCase().split(":", 2);
-  return `${protocol}://${hostname}${port ? `:${port}` : ""}`;
+  const normalizedProtocol = protocol.toLowerCase() === "http" ? "http" : "https";
+  const trimmedHost = host.trim();
+  try {
+    const parsed = new URL(`${normalizedProtocol}://${trimmedHost}`);
+    return parsed.origin;
+  } catch {
+    return `${normalizedProtocol}://${trimmedHost.toLowerCase()}`;
+  }
 }
 
 export function isSafeAccountReturn(value: string | undefined) {
@@ -13,15 +22,13 @@ export function isSafeAccountReturn(value: string | undefined) {
       return !value.startsWith("//") && new URL(value, base).origin === base;
     }
     const url = new URL(value);
+    const isProduction = process.env.NODE_ENV === "production";
+    if (isProduction) {
+      return url.protocol === "https:" && PRODUCTION_RETURN_HOSTS.includes(url.hostname);
+    }
     return (
       (url.protocol === "https:" || url.protocol === "http:") &&
-      [
-        "calico.moe",
-        "jadren.me",
-        "jadren.cn",
-        "jadren.debug",
-        "localhost",
-      ].includes(url.hostname)
+      DEV_RETURN_HOSTS.includes(url.hostname)
     );
   } catch {
     return false;

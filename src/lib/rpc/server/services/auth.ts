@@ -7,7 +7,7 @@ import { defaultNicknameCandidates, isVerificationCode, normalizeEmail, normaliz
 import { toPublicUser, type PublicUser, type UserRow } from "@lib/auth/types";
 import { requestIp, validateEmailSend } from "@lib/auth/email-send-rate-limit";
 import { consumeLoginAttempt, loginRateLimitWindowSeconds, resetLoginAttempts } from "@lib/auth/login-rate-limit";
-import { CODE_LIFETIME_MINUTES, consumeEmailCode, EmailCodeError, issueEmailCode } from "@lib/auth/email-codes";
+import { CODE_LIFETIME_MINUTES, consumeEmailCode, EmailCodeError, issueEmailCode, resetEmailCodeAttempts } from "@lib/auth/email-codes";
 import {
   clearedRefreshCookie,
   createSession,
@@ -152,7 +152,6 @@ export const authService: ServiceImpl<typeof AuthService> = {
       throw apiFailure("A valid 6-digit code is required", 400, "invalid_verification_input");
     }
 
-    const passwordBcrypt = await bcrypt.hash(password, 12);
     let user: UserRow;
     try {
       user = await withTransaction(async (client) => {
@@ -161,19 +160,23 @@ export const authService: ServiceImpl<typeof AuthService> = {
         // Proving the inbox outranks an earlier, never-verified sign-up for the
         // same address, so that one is discarded instead of blocking the owner.
         const existing = firstRow(
-          (await client.query<{ status: number }>(
-            "SELECT status FROM user_main WHERE email = $1 FOR UPDATE",
+          (await client.query<{ user_id: string; status: number }>(
+            "SELECT user_id, status FROM user_main WHERE email = $1 FOR UPDATE",
             [email]
           )).rows
         );
         if (existing && existing.status !== 0) {
           throw apiFailure("Nickname or email is already registered", 409, "duplicate_user");
         }
-        if (existing) await client.query("DELETE FROM user_main WHERE email = $1 AND status = 0", [email]);
+        if (existing) {
+          await client.query("DELETE FROM auth_session WHERE user_id = $1", [existing.user_id]);
+          await client.query("DELETE FROM user_main WHERE user_id = $1 AND status = 0", [existing.user_id]);
+        }
 
         const chosen = await firstFreeNickname(client, nickname ? [nickname] : defaultNicknameCandidates(email));
         if (!chosen) throw apiFailure("Nickname or email is already registered", 409, "duplicate_user");
 
+        const passwordBcrypt = await bcrypt.hash(password, 12);
         const inserted = firstRow(
           (await client.query<UserRow>(
             `INSERT INTO user_main
@@ -192,6 +195,7 @@ export const authService: ServiceImpl<typeof AuthService> = {
       }
       throw error;
     }
+    resetEmailCodeAttempts(email, "register");
     return startSession(user, context);
   },
 
@@ -230,10 +234,10 @@ export const authService: ServiceImpl<typeof AuthService> = {
     if (!user || !passwordMatches) {
       throw apiFailure("Invalid credentials", 401, "invalid_credentials");
     }
-    resetLoginAttempts(identifier, ip);
     if (user.status === 2) {
       throw apiFailure("Account is unavailable", 403, "account_unavailable");
     }
+    resetLoginAttempts(identifier, ip);
     return startSession(user, context);
   },
 
@@ -292,12 +296,12 @@ export const authService: ServiceImpl<typeof AuthService> = {
     requireHuman(context);
     const email = normalizeEmail(request.email);
     if (!email) throw apiFailure("Invalid email address", 400, "invalid_email");
+    enforceEmailSendLimit(email, context);
 
     const user = await userByEmail(email);
     if (!user) throw apiFailure("User was not found", 404, "user_not_found");
     if (user.status === 1) throw apiFailure("Email is already verified", 409, "email_already_verified");
     if (user.status === 2) throw apiFailure("Account is unavailable", 403, "account_unavailable");
-    enforceEmailSendLimit(email, context);
 
     const { sentAt, expiresAt } = await issueEmailCode({
       email,
@@ -330,6 +334,7 @@ export const authService: ServiceImpl<typeof AuthService> = {
       if (!updated) throw apiFailure("Account cannot be verified", 409, "account_cannot_verify");
       return updated;
     });
+    resetEmailCodeAttempts(email, "verify");
     return { message: "Email verified", user: userMessage(toPublicUser(user)) };
   },
 
@@ -364,9 +369,9 @@ export const authService: ServiceImpl<typeof AuthService> = {
     }
     if (!password) throw apiFailure("Password must contain 8-72 characters", 400, "invalid_password");
 
-    const passwordBcrypt = await bcrypt.hash(password, 12);
     const user = await withTransaction(async (client) => {
       await consumeEmailCode(client, email, "reset", request.code).catch(codeFailure);
+      const passwordBcrypt = await bcrypt.hash(password, 12);
       // Receiving the code proves the inbox, so an unverified account becomes verified.
       const updated = firstRow(
         (await client.query<UserRow>(
@@ -379,11 +384,12 @@ export const authService: ServiceImpl<typeof AuthService> = {
         )).rows
       );
       if (!updated) throw apiFailure("The verification code is incorrect", 400, "invalid_verification_code");
+      // Whoever knew the old password is signed out everywhere atomically with the password update.
+      await revokeUserSessions(updated.user_id, client);
       return updated;
     });
 
-    // Whoever knew the old password is signed out everywhere.
-    await revokeUserSessions(user.user_id);
+    resetEmailCodeAttempts(email, "reset");
     return startSession(user, context);
   },
 

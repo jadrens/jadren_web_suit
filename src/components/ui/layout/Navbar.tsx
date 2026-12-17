@@ -32,6 +32,7 @@ import React from "react";
 import NavbarAccountMenu from "@components/NavbarAccountMenu";
 import { useSiteUrl } from "@lib/site-url";
 import { useResponsiveNav } from "@hooks/useResponsiveNav";
+import { useAuth } from "@lib/client-api/use-auth";
 
 export default function Navbar() {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -42,6 +43,7 @@ export default function Navbar() {
 
   const theme = useTheme();
   const { t, locale } = useI18n();
+  const { isAuthenticated, user } = useAuth();
   const settingsUrl = useSiteUrl("main", "/settings");
   const collapsed = useResponsiveNav(toolbarRef, navContentRef, accountRef);
 
@@ -52,35 +54,35 @@ export default function Navbar() {
     { key: "about", href: "/about" },
   ] as const;
   const isCurrent = (key: typeof navItems[number]["key"], href: string) =>
-    key === "blog" ? pathname.startsWith("/blog/") :
+    key === "blog" ? pathname === "/blog" || pathname.startsWith("/blog/") :
       href === "/" ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
 
   return (
     <>
       <AppBar
-        position="static"
+        position="sticky"
         color="default"
         elevation={0}
         sx={{
-          position: "relative",
+          top: 0,
           zIndex: (currentTheme) => currentTheme.zIndex.appBar,
           borderBottom: 1,
           borderColor: "divider",
-          backdropFilter: "blur(2px)",
-          WebkitBackdropFilter: "blur(2px)",
-          backgroundColor: alpha(theme.palette.background.default, 0.5),
+          backdropFilter: "blur(8px)",
+          WebkitBackdropFilter: "blur(8px)",
+          backgroundColor: alpha(theme.palette.background.default, 0.82),
         }}
       >
         <Toolbar ref={toolbarRef} sx={{ px: { xs: 2, sm: 4 }, display: "flex", flexDirection: "row", alignItems: "center", gap: 1 }}>
           <Box ref={accountRef} sx={{ flexShrink: 0 }}>
-            <NavbarAccountMenu homeHref="/" settingsHref={settingsUrl} accountHref="/user-status" userDataHref="/user-data" homeLabel={t.nav.home} settingsLabel={t.nav.settings} accountLabel={t.nav.account} userDataLabel={t.nav.userData} loginLabel={t.auth.statusPage.login} registerLabel={t.nav.register} />
+            <NavbarAccountMenu homeHref="/" settingsHref={settingsUrl} accountHref="/user-status" userDataHref="/user-data" homeLabel={t.nav.home} settingsLabel={t.nav.settings} accountLabel={t.nav.account} userDataLabel={t.nav.userData} loginLabel={t.auth.statusPage.login} registerLabel={t.nav.register} logoutLabel={t.auth.statusPage.logout} />
           </Box>
 
           {/* Mobile layout */}
           {collapsed && (
-            <Box sx={{ display: "flex", alignItems: "center", flexDirection: "row-reverse", flexGrow: 1, gap: 1 }}>
-              <ThemeToggle />
+            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", flexGrow: 1, gap: 1 }}>
               <LocaleSwitcher />
+              <ThemeToggle />
               <IconButton
                 onClick={() => setDrawerOpen(true)}
                 aria-label={t.nav.menu}
@@ -161,22 +163,24 @@ export default function Navbar() {
               borderColor: "divider",
             }}
           >
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, minWidth: 0 }}>
               <Avatar
                 src="/avatar.webp"
-                alt="jadren"
+                alt={isAuthenticated && user ? user.nickname : "jadren"}
                 sx={{ width: 44, height: 44 }}
               />
-              <Box>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600, lineHeight: 1.2 }}>
-                  jadren
+              <Box sx={{ minWidth: 0 }}>
+                <Typography variant="subtitle1" noWrap sx={{ fontWeight: 600, lineHeight: 1.2 }}>
+                  {isAuthenticated && user ? user.nickname : "jadren"}
                 </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  jaden@jadren.moe
-                </Typography>
+                {isAuthenticated && user?.email && (
+                  <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>
+                    {user.email}
+                  </Typography>
+                )}
               </Box>
             </Box>
-            <IconButton onClick={() => setDrawerOpen(false)} aria-label={t.blogPage.done} size="small">
+            <IconButton onClick={() => setDrawerOpen(false)} aria-label={locale === "zh" ? "关闭菜单" : "Close menu"} size="small">
               <CloseIcon />
             </IconButton>
           </Box>
@@ -233,22 +237,6 @@ export default function Navbar() {
               );
             })}
           </List>
-
-          {/* Drawer bottom */}
-          <Box
-            sx={{
-              px: 3,
-              py: 2,
-              borderTop: 1,
-              borderColor: "divider",
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-            }}
-          >
-            <ThemeToggle />
-            <LocaleSwitcher />
-          </Box>
         </Box>
       </Drawer>
     </>

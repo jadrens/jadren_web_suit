@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Typography, Card, CardActionArea, TextField, Chip, Button, InputAdornment } from "@mui/material";
+import { Box, Typography, Card, CardActionArea, TextField, Chip, Button, IconButton, InputAdornment } from "@mui/material";
 import Footer from "@components/ui/layout/Footer";
 import Link from "next/link";
 import { useI18n } from "@lib/i18n/app";
@@ -21,10 +21,11 @@ import PsychologyRoundedIcon from "@mui/icons-material/PsychologyRounded";
 import SmartToyRoundedIcon from "@mui/icons-material/SmartToyRounded";
 import FunctionsRoundedIcon from "@mui/icons-material/FunctionsRounded";
 import TranslateRoundedIcon from "@mui/icons-material/TranslateRounded";
+import AutoStoriesRoundedIcon from "@mui/icons-material/AutoStoriesRounded";
 import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
 import SearchIcon from "@mui/icons-material/Search";
 import ClearIcon from "@mui/icons-material/Clear";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type ToolCategory = "learning" | "developer" | "network" | "documents" | "account";
 type CategoryFilter = "all" | ToolCategory;
@@ -46,6 +47,41 @@ export default function ToolsClient() {
   useDocumentTitle(t.tools.title);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<CategoryFilter>("all");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const urlSyncedRef = useRef(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const initialQuery = params.get("q") ?? "";
+    const initialCategory = params.get("category") as CategoryFilter | null;
+    const validCategories: CategoryFilter[] = ["all", "learning", "developer", "network", "documents", "account"];
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate filter state from URL query once on mount.
+    if (initialQuery) setQuery(initialQuery);
+    if (initialCategory && validCategories.includes(initialCategory)) setCategory(initialCategory);
+    urlSyncedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!urlSyncedRef.current) return;
+    const params = new URLSearchParams();
+    if (query.trim()) params.set("q", query.trim());
+    if (category !== "all") params.set("category", category);
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
+  }, [query, category]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      event.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   const tools: ToolItem[] = [
     {
@@ -104,7 +140,7 @@ export default function ToolsClient() {
       title: t.tools.hanzi.title,
       description: t.tools.hanzi.cardDescription,
       href: "/tools/hanzi",
-      icon: <TranslateRoundedIcon sx={{ fontSize: 32 }} />,
+      icon: <AutoStoriesRoundedIcon sx={{ fontSize: 32 }} />,
       category: "learning",
     },
     {
@@ -192,6 +228,7 @@ export default function ToolsClient() {
   return (
     <div className="page-below-navbar flex flex-col">
       <Box
+        id="main-content"
         component="main"
         sx={{
           flex: 1,
@@ -228,6 +265,7 @@ export default function ToolsClient() {
           <Box sx={{ mb: 3 }}>
             <TextField
               fullWidth
+              inputRef={searchInputRef}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={t.tools.searchPlaceholder}
@@ -236,9 +274,11 @@ export default function ToolsClient() {
                 input: {
                   startAdornment: <InputAdornment position="start"><SearchIcon aria-hidden="true" /></InputAdornment>,
                   endAdornment: query ? (
-                  <Button onClick={() => setQuery("")} aria-label={t.tools.clearFilters} size="small">
-                    <ClearIcon />
-                  </Button>
+                    <InputAdornment position="end">
+                      <IconButton onClick={() => setQuery("")} aria-label={t.tools.clearFilters} size="small" edge="end">
+                        <ClearIcon fontSize="small" />
+                      </IconButton>
+                    </InputAdornment>
                   ) : null,
                 },
               }}
@@ -288,11 +328,15 @@ export default function ToolsClient() {
                   border: 1,
                   borderColor: "divider",
                   borderRadius: 3,
-                  transition: "all 0.2s ease",
+                  transition: "border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease",
                   "&:hover": {
                     borderColor: "primary.main",
                     transform: "translateY(-2px)",
                     boxShadow: `0 8px 24px ${alpha(theme.palette.primary.main, 0.12)}`,
+                  },
+                  "@media (prefers-reduced-motion: reduce)": {
+                    transition: "border-color 0.2s ease",
+                    "&:hover": { transform: "none" },
                   },
                 }}
               >

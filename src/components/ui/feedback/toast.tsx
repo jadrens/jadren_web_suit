@@ -5,8 +5,9 @@ import { Alert, Box, Stack } from "@mui/material";
 
 export type ToastSeverity = "warning" | "info" | "success" | "error";
 interface ToastOptions { severity?: ToastSeverity; duration?: number; onClose?: () => void }
-interface ToastItem { id: number; message: ReactNode; severity: ToastSeverity; duration: number; onClose?: () => void }
+interface ToastItem { id: number; message: ReactNode; severity: ToastSeverity; duration: number; remaining: number; startedAt: number; paused: boolean; onClose?: () => void }
 
+const MAX_TOASTS = 4;
 let sequence = 0;
 let items: ToastItem[] = [];
 const listeners = new Set<(next: ToastItem[]) => void>();
@@ -24,8 +25,32 @@ function dismissToast(id: number, silent = false) {
   if (!silent) item.onClose?.();
 }
 function dismiss(id: number) { dismissToast(id, false); }
+function pauseToast(id: number) {
+  const item = items.find(candidate => candidate.id === id);
+  if (!item || item.paused) return;
+  const timer = timers.get(id);
+  if (timer) clearTimeout(timer);
+  timers.delete(id);
+  const elapsed = Date.now() - item.startedAt;
+  item.remaining = Math.max(0, item.remaining - elapsed);
+  item.paused = true;
+  publish();
+}
+function resumeToast(id: number) {
+  const item = items.find(candidate => candidate.id === id);
+  if (!item || !item.paused) return;
+  item.paused = false;
+  item.startedAt = Date.now();
+  timers.set(id, setTimeout(() => dismiss(id), Math.max(250, item.remaining)));
+  publish();
+}
 function show(message: ReactNode, options: ToastOptions = {}) {
-  const item: ToastItem = { id: ++sequence, message, severity: options.severity || "info", duration: options.duration ?? 4000, onClose: options.onClose };
+  const severity = options.severity || "info";
+  const duration = options.duration ?? (severity === "error" ? 6000 : 4000);
+  const item: ToastItem = { id: ++sequence, message, severity, duration, remaining: duration, startedAt: Date.now(), paused: false, onClose: options.onClose };
+  while (items.length >= MAX_TOASTS) {
+    dismissToast(items[0].id, false);
+  }
   items = [...items, item]; publish(); timers.set(item.id, setTimeout(() => dismiss(item.id), item.duration)); return item.id;
 }
 
@@ -42,8 +67,39 @@ export function ToastProvider() {
   const [notifications, setNotifications] = useState<ToastItem[]>([]);
   useEffect(() => { listeners.add(setNotifications); const timer = window.setTimeout(() => setNotifications([...items]), 0); return () => { window.clearTimeout(timer); listeners.delete(setNotifications); }; }, []);
   return <Stack aria-live="polite" spacing={1} sx={{ position: "fixed", zIndex: theme => theme.zIndex.snackbar, top: { xs: 12, sm: 20 }, right: { xs: 12, sm: 20 }, width: { xs: "calc(100vw - 24px)", sm: 380 }, maxWidth: "calc(100vw - 24px)", pointerEvents: "none" }}>
-    {notifications.map(item => <Alert key={item.id} severity={item.severity} variant="filled" onClose={() => dismiss(item.id)} sx={{ position: "relative", overflow: "hidden", pointerEvents: "auto", boxShadow: 6, animation: "toastEnter .2s ease-out", "@keyframes toastEnter": { from: { opacity: 0, transform: "translateX(24px)" }, to: { opacity: 1, transform: "translateX(0)" } } }}>
-      {item.message}<Box sx={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 3, bgcolor: "rgba(255,255,255,.32)", transformOrigin: "left", animation: `toastCountdown ${item.duration}ms linear forwards`, "@keyframes toastCountdown": { from: { transform: "scaleX(1)" }, to: { transform: "scaleX(0)" } } }} />
+    {notifications.map(item => <Alert
+      key={item.id}
+      role={item.severity === "error" ? "alert" : "status"}
+      severity={item.severity}
+      variant="filled"
+      onMouseEnter={() => pauseToast(item.id)}
+      onMouseLeave={() => resumeToast(item.id)}
+      onFocus={() => pauseToast(item.id)}
+      onBlur={() => resumeToast(item.id)}
+      onClose={() => dismiss(item.id)}
+      sx={{
+        position: "relative",
+        overflow: "hidden",
+        pointerEvents: "auto",
+        boxShadow: 6,
+        animation: "toastEnter .2s ease-out",
+        "@keyframes toastEnter": { from: { opacity: 0, transform: "translateX(24px)" }, to: { opacity: 1, transform: "translateX(0)" } },
+        "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+      }}
+    >
+      {item.message}<Box sx={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: 3,
+        bgcolor: "rgba(255,255,255,.32)",
+        transformOrigin: "left",
+        animation: `toastCountdown ${item.duration}ms linear forwards`,
+        animationPlayState: item.paused ? "paused" : "running",
+        "@keyframes toastCountdown": { from: { transform: "scaleX(1)" }, to: { transform: "scaleX(0)" } },
+        "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+      }} />
     </Alert>)}
   </Stack>;
 }

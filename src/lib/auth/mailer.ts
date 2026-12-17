@@ -85,14 +85,21 @@ async function sendAuditedEmail(input: {
     }))
     .digest("hex");
 
-  const auditResult = await db.query<AuditRow>(
+  const claimedResult = await db.query<AuditRow>(
     `INSERT INTO email_audit_log (
        audit_id, user_id, reminder_id, category, recipient_email,
        sender_email, subject, body_text, body_html, content_sha256,
        idempotency_key, metadata
      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
      ON CONFLICT (idempotency_key) DO UPDATE
-       SET updated_at = NOW()
+       SET status = 'pending',
+           failure_message = NULL,
+           updated_at = NOW()
+      WHERE email_audit_log.content_sha256 = EXCLUDED.content_sha256
+        AND (
+          email_audit_log.status = 'failed'
+          OR (email_audit_log.status = 'pending' AND email_audit_log.updated_at < NOW() - INTERVAL '2 minutes')
+        )
      RETURNING audit_id, content_sha256, status, provider_email_id`,
     [
       randomUUID(), input.userId, input.reminderId, input.category,
@@ -101,21 +108,25 @@ async function sendAuditedEmail(input: {
       JSON.stringify(input.metadata ?? {}),
     ]
   );
-  const audit = firstRow(auditResult.rows);
-  if (!audit) throw new Error("Email audit insert returned no row");
-  if (audit.content_sha256 !== contentSha256) {
-    throw new Error("Idempotency key was reused with different email content");
+  let audit = firstRow(claimedResult.rows);
+  if (!audit) {
+    const existingResult = await db.query<AuditRow>(
+      `SELECT audit_id, content_sha256, status, provider_email_id
+         FROM email_audit_log
+        WHERE idempotency_key = $1
+        LIMIT 1`,
+      [input.idempotencyKey]
+    );
+    audit = firstRow(existingResult.rows);
+    if (!audit) throw new Error("Email audit lookup returned no row");
+    if (audit.content_sha256 !== contentSha256) {
+      throw new Error("Idempotency key was reused with different email content");
+    }
+    if (audit.status === "sent" && audit.provider_email_id) {
+      return audit.provider_email_id;
+    }
+    throw new Error("Email delivery with this idempotency key is already in progress");
   }
-  if (audit.status === "sent" && audit.provider_email_id) {
-    return audit.provider_email_id;
-  }
-
-  await db.query(
-    `UPDATE email_audit_log
-        SET status = 'pending', failure_message = NULL, updated_at = NOW()
-      WHERE audit_id = $1`,
-    [audit.audit_id]
-  );
 
   try {
     const emailId = await sendViaMailApi({
@@ -140,7 +151,7 @@ async function sendAuditedEmail(input: {
     await db.query(
       `UPDATE email_audit_log
           SET status = 'failed', failure_message = $2, updated_at = NOW()
-        WHERE audit_id = $1`,
+        WHERE audit_id = $1 AND status = 'pending'`,
       [audit.audit_id, message.slice(0, 4000)]
     ).catch((auditError) => console.error("Could not update email audit failure", auditError));
     throw error;
