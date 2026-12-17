@@ -1,6 +1,6 @@
 import { cookies, headers } from "next/headers";
 import Link from "next/link";
-import { Avatar, Box, Button, Stack } from "@mui/material";
+import { Avatar, Box } from "@mui/material";
 import Footer from "@components/portal/Footer";
 import StylizedName from "@components/portal/StylizedName";
 import ConfettiBackground from "@components/background/ConfettiBackground";
@@ -39,26 +39,22 @@ export default async function Home() {
               }}
             />
             <StylizedName />
-            <Stack direction="row" spacing={1.5}>
-              <Button
-                component={Link}
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <Link
                 href={`/blog/${locale}`}
-                variant="contained"
-                size="medium"
-                sx={{ borderRadius: 99, px: 3, textTransform: "none", fontWeight: 600 }}
+                className="inline-flex items-center justify-center rounded-full px-6 py-2 text-sm font-semibold no-underline transition-opacity hover:opacity-90"
+                style={{ backgroundColor: "var(--primary)", color: "#ffffff" }}
               >
                 {locale === "zh" ? "阅读博客" : "Read Blog"}
-              </Button>
-              <Button
-                component={Link}
+              </Link>
+              <Link
                 href="/tools"
-                variant="outlined"
-                size="medium"
-                sx={{ borderRadius: 99, px: 3, textTransform: "none", fontWeight: 600 }}
+                className="inline-flex items-center justify-center rounded-full px-6 py-2 text-sm font-semibold no-underline border transition-colors hover:opacity-85"
+                style={{ borderColor: "var(--primary)", color: "var(--primary)" }}
               >
                 {locale === "zh" ? "打开工具箱" : "Explore Tools"}
-              </Button>
-            </Stack>
+              </Link>
+            </div>
           </Box>
         </main>
       </div>
