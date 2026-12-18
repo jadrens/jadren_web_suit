@@ -10,12 +10,12 @@ const FONT_FAMILY = 'var(--font-inter), "MiSans", var(--font-nunito), system-ui,
 const lightTheme = createTheme({
   palette: {
     mode: "light",
-    primary: { main: "#4356d0", light: "#6778e3", dark: "#3040ad" },
-    secondary: { main: "#9a6320", light: "#c28a45", dark: "#7a4c16" },
-    background: { default: "#f6f8fb", paper: "#ffffff" },
-    text: { primary: "#181c24", secondary: "#596273" },
-    divider: "#e3e8f0",
-    action: { hover: "#edf1f7", selected: "#e2e8f2" },
+    primary: { main: "#7ba4d9", light: "#a7c6ec", dark: "#5d87bf", contrastText: "#ffffff" },
+    secondary: { main: "#d4a87a", light: "#e5c5a1", dark: "#b6895b", contrastText: "#ffffff" },
+    background: { default: "#f7f9fc", paper: "#ffffff" },
+    text: { primary: "#3a4150", secondary: "#6d778a" },
+    divider: "#e6ecf5",
+    action: { hover: "#eff4fb", selected: "#e4edf8" },
   },
   typography: {
     fontFamily: FONT_FAMILY,
