@@ -3,13 +3,13 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 :root {
-  --background: #f8f6f3;
-  --foreground: #3d3d3d;
-  --primary: #4a6494;
-  --secondary: #8a683b;
-  --paper: #fdfcfb;
-  --divider: #e8e4df;
-  --hover: #f0ede8;
+  --background: #f6f8fb;
+  --foreground: #181c24;
+  --primary: #4356d0;
+  --secondary: #9a6320;
+  --paper: #ffffff;
+  --divider: #e3e8f0;
+  --hover: #edf1f7;
 }
 
 @theme inline {
@@ -32,13 +32,13 @@
 }
 
 [data-theme="light"] {
-  --background: #f8f6f3;
-  --foreground: #3d3d3d;
-  --primary: #4a6494;
-  --secondary: #8a683b;
-  --paper: #fdfcfb;
-  --divider: #e8e4df;
-  --hover: #f0ede8;
+  --background: #f6f8fb;
+  --foreground: #181c24;
+  --primary: #4356d0;
+  --secondary: #9a6320;
+  --paper: #ffffff;
+  --divider: #e3e8f0;
+  --hover: #edf1f7;
 }
 
 [data-theme="dark"] {
