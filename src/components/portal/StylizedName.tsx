@@ -19,42 +19,6 @@ const PART2_COLORS = [
   "#e694ad",
 ];
 
-function CalicoPawIcon() {
-  return (
-    <Box
-      component="svg"
-      viewBox="0 0 28 28"
-      aria-hidden="true"
-      sx={{
-        width: { xs: 22, sm: 26, md: 28 },
-        height: { xs: 22, sm: 26, md: 28 },
-        display: "inline-block",
-        verticalAlign: "-0.12em",
-        ml: 0.75,
-        flexShrink: 0,
-        transition: "transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)",
-        "@media (hover: hover) and (pointer: fine)": {
-          "&:hover": { transform: "rotate(14deg) scale(1.14)" },
-        },
-        "@media (prefers-reduced-motion: reduce)": {
-          transition: "none",
-          "&:hover": { transform: "none" },
-        },
-      }}
-    >
-      {/* Cute calico toe beans */}
-      <ellipse cx="7.2" cy="10.6" rx="2.6" ry="3.3" transform="rotate(-18 7.2 10.6)" fill="#ec9a5a" />
-      <ellipse cx="14" cy="7.8" rx="2.7" ry="3.4" fill="#9b8378" />
-      <ellipse cx="20.8" cy="10.6" rx="2.6" ry="3.3" transform="rotate(18 20.8 10.6)" fill="#e8b878" />
-      {/* Main paw pad */}
-      <path
-        d="M14 12.8c-3.8 0-6.6 2.8-6.6 5.9 0 2.1 1.7 3.5 3.7 3.5 1.1 0 2-.4 2.9-.4s1.8.4 2.9.4c2 0 3.7-1.4 3.7-3.5 0-3.1-2.8-5.9-6.6-5.9z"
-        fill="#f0a390"
-      />
-    </Box>
-  );
-}
-
 export default function StylizedName() {
   const { t } = useI18n();
 
@@ -122,7 +86,6 @@ export default function StylizedName() {
           {renderText(t.stylizedName.part1, PART1_COLORS, "p1")}
           {renderText(t.stylizedName.part2, PART2_COLORS, "p2")}
         </span>
-        <CalicoPawIcon />
       </Box>
     </Box>
   );
