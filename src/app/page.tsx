@@ -1,15 +1,9 @@
-import { cookies, headers } from "next/headers";
-import Link from "next/link";
 import { Avatar, Box } from "@mui/material";
 import Footer from "@components/portal/Footer";
 import StylizedName from "@components/portal/StylizedName";
 import ConfettiBackground from "@components/background/ConfettiBackground";
-import { LOCALE_COOKIE, resolveRequestLocale } from "@lib/i18n/locale-preference";
 
-export default async function Home() {
-  const [cookieStore, headerList] = await Promise.all([cookies(), headers()]);
-  const locale = resolveRequestLocale(cookieStore.get(LOCALE_COOKIE)?.value, headerList.get("accept-language"));
-
+export default function Home() {
   return (
     <div>
       <ConfettiBackground />
@@ -39,22 +33,6 @@ export default async function Home() {
               }}
             />
             <StylizedName />
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <Link
-                href={`/blog/${locale}`}
-                className="inline-flex items-center justify-center rounded-full px-6 py-2 text-sm font-semibold no-underline transition-opacity hover:opacity-90"
-                style={{ backgroundColor: "var(--primary)", color: "#ffffff" }}
-              >
-                {locale === "zh" ? "阅读博客" : "Read Blog"}
-              </Link>
-              <Link
-                href="/tools"
-                className="inline-flex items-center justify-center rounded-full px-6 py-2 text-sm font-semibold no-underline border transition-colors hover:opacity-85"
-                style={{ borderColor: "var(--primary)", color: "var(--primary)" }}
-              >
-                {locale === "zh" ? "打开工具箱" : "Explore Tools"}
-              </Link>
-            </div>
           </Box>
         </main>
       </div>
